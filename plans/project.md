@@ -1,32 +1,37 @@
 # KubePilot
+
 ## AI-Powered Kubernetes Troubleshooting and Operations Platform
 
-**Document type:** Technical Project Specification and Agent Implementation Blueprint  
-**Project status:** Approved for development  
-**Version:** 1.1  
-**Engineering standards:** See `AGENTS.md` in the repository root  
-**Project type:** Personal engineering / portfolio project  
-**Architecture:** Polyglot microservices (Go + Python + TypeScript)  
-**Initial deployment:** Local Kubernetes using Kind  
-**Future deployment:** AWS EKS and Google GKE
+**Document type:** Technical Project Specification and Agent Implementation Blueprint **Project
+status:** Approved for development **Version:** 1.1 **Engineering standards:** See `AGENTS.md` in
+the repository root **Project type:** Personal engineering / portfolio project **Architecture:**
+Polyglot microservices (Go + Python + TypeScript) **Initial deployment:** Local Kubernetes using
+Kind **Future deployment:** AWS EKS and Google GKE
 
 ---
 
-# 1. Project Overview
+## 1. Project Overview
 
-## 1.1 Vision
+### 1.1 Vision
 
-KubePilot is an AI-powered Kubernetes troubleshooting and operations platform designed to help DevOps engineers and Site Reliability Engineers investigate, diagnose and resolve Kubernetes infrastructure problems.
+KubePilot is an AI-powered Kubernetes troubleshooting and operations platform designed to help
+DevOps engineers and Site Reliability Engineers investigate, diagnose and resolve Kubernetes
+infrastructure problems.
 
-The platform combines conventional Kubernetes observability and management capabilities with AI-powered investigation and root-cause analysis.
+The platform combines conventional Kubernetes observability and management capabilities with
+AI-powered investigation and root-cause analysis.
 
-Engineers interact with KubePilot through a modern web interface, where they can monitor cluster health, investigate unhealthy workloads, analyse logs and events, and ask an AI assistant questions about their Kubernetes environments.
+Engineers interact with KubePilot through a modern web interface, where they can monitor cluster
+health, investigate unhealthy workloads, analyse logs and events, and ask an AI assistant questions
+about their Kubernetes environments.
 
-The AI agent will use real Kubernetes information, observability data and engineering documentation to generate evidence-based troubleshooting reports and recommend corrective actions.
+The AI agent will use real Kubernetes information, observability data and engineering documentation
+to generate evidence-based troubleshooting reports and recommend corrective actions.
 
-Initially, all infrastructure modifications will require explicit human approval. Controlled autonomous remediation may be introduced in a future release.
+Initially, all infrastructure modifications will require explicit human approval. Controlled
+autonomous remediation may be introduced in a future release.
 
-## 1.2 Problem Statement
+### 1.2 Problem Statement
 
 Kubernetes troubleshooting frequently requires engineers to navigate several tools:
 
@@ -38,11 +43,13 @@ Kubernetes troubleshooting frequently requires engineers to navigate several too
 - Application dashboards for service health.
 - Deployment history for investigating recent changes.
 
-This fragmented workflow increases investigation time and makes it difficult to correlate information across different systems.
+This fragmented workflow increases investigation time and makes it difficult to correlate
+information across different systems.
 
-KubePilot aims to consolidate these activities into one interface and introduce an AI agent capable of conducting structured investigations.
+KubePilot aims to consolidate these activities into one interface and introduce an AI agent capable
+of conducting structured investigations.
 
-## 1.3 Project Objectives
+### 1.3 Project Objectives
 
 The platform must:
 
@@ -60,7 +67,7 @@ The platform must:
 12. Support multiple Kubernetes clusters in future releases.
 13. Be deployable locally and eventually on AWS EKS and GCP GKE.
 
-## 1.4 Target Users
+### 1.4 Target Users
 
 - DevOps Engineers.
 - Site Reliability Engineers.
@@ -70,9 +77,9 @@ The platform must:
 
 ---
 
-# 2. Architecture and Technology Stack
+## 2. Architecture and Technology Stack
 
-## 2.1 Architectural Approach
+### 2.1 Architectural Approach
 
 Use a service-oriented architecture with clearly separated responsibilities.
 
@@ -84,51 +91,54 @@ The platform consists of three primary application components:
 
 Supporting infrastructure includes PostgreSQL, Prometheus, Loki and Grafana.
 
-The frontend communicates with the backend services through a single API origin, provided by a thin reverse proxy. The proxy only routes requests and contains no business logic; it is not a separate application service. The Go service owns Kubernetes integration, while the Python service owns AI reasoning and orchestration.
+The frontend communicates with the backend services through a single API origin, provided by a thin
+reverse proxy. The proxy only routes requests and contains no business logic; it is not a separate
+application service. The Go service owns Kubernetes integration, while the Python service owns AI
+reasoning and orchestration.
 
 The services should be independently deployable and containerised.
 
-## 2.2 Technology Stack
+### 2.2 Technology Stack
 
-| Layer | Technology | Responsibility |
-|---|---|---|
-| Frontend | React | User interface |
-| Language | TypeScript | Frontend type safety |
-| Build tool | Vite | Frontend development |
-| Styling | Tailwind CSS | UI styling |
-| Components | shadcn/ui | Reusable components |
-| Charts | Recharts | Metrics visualisation |
-| Icons | Lucide | UI icons |
-| Kubernetes service | Go | Infrastructure integration |
-| Kubernetes SDK | client-go | Kubernetes API |
-| Backend API | Go standard library (`net/http`) preferred | API and resource operations |
-| API routing | Thin reverse proxy | Single browser origin; routing only |
-| AI service | Python | AI orchestration |
-| AI API | FastAPI | AI service endpoints |
-| AI framework | LangGraph | Agent workflows |
-| LLM integration | OpenAI SDK | Hosted LLM |
-| Local LLM | Ollama | Local inference |
-| Database | PostgreSQL | Persistent application data |
-| Vector database | pgvector | Semantic retrieval |
-| Metrics | Prometheus | Infrastructure metrics |
-| Dashboards | Grafana | Observability |
-| Logging | Loki | Log aggregation |
-| Distributed tracing | OpenTelemetry | Service tracing |
-| Containers | Docker | Containerisation |
-| Orchestration | Kubernetes | Application deployment |
-| Local cluster | Kind | Local development |
-| Package management | Helm | Kubernetes deployment |
-| Infrastructure | Terraform | Cloud infrastructure |
-| CI/CD | GitHub Actions | Automated pipelines |
-| Testing | Go testing, pytest, Vitest, Playwright | Automated testing |
-| Go quality | gofmt, goimports, go vet, golangci-lint | Formatting and linting |
-| Python quality | ruff, mypy (strict) | Formatting, linting and type checking |
-| Frontend quality | Prettier, ESLint, tsc (strict) | Formatting, linting and type checking |
-| Markdown quality | Prettier, markdownlint-cli2 | Documentation formatting and linting |
-| Python packaging | uv | Dependency management and lock file |
-| Git hooks | pre-commit | Local quality checks |
+| Layer               | Technology                                 | Responsibility                        |
+| ------------------- | ------------------------------------------ | ------------------------------------- |
+| Frontend            | React                                      | User interface                        |
+| Language            | TypeScript                                 | Frontend type safety                  |
+| Build tool          | Vite                                       | Frontend development                  |
+| Styling             | Tailwind CSS                               | UI styling                            |
+| Components          | shadcn/ui                                  | Reusable components                   |
+| Charts              | Recharts                                   | Metrics visualisation                 |
+| Icons               | Lucide                                     | UI icons                              |
+| Kubernetes service  | Go                                         | Infrastructure integration            |
+| Kubernetes SDK      | client-go                                  | Kubernetes API                        |
+| Backend API         | Go standard library (`net/http`) preferred | API and resource operations           |
+| API routing         | Thin reverse proxy                         | Single browser origin; routing only   |
+| AI service          | Python                                     | AI orchestration                      |
+| AI API              | FastAPI                                    | AI service endpoints                  |
+| AI framework        | LangGraph                                  | Agent workflows                       |
+| LLM integration     | OpenAI SDK                                 | Hosted LLM                            |
+| Local LLM           | Ollama                                     | Local inference                       |
+| Database            | PostgreSQL                                 | Persistent application data           |
+| Vector database     | pgvector                                   | Semantic retrieval                    |
+| Metrics             | Prometheus                                 | Infrastructure metrics                |
+| Dashboards          | Grafana                                    | Observability                         |
+| Logging             | Loki                                       | Log aggregation                       |
+| Distributed tracing | OpenTelemetry                              | Service tracing                       |
+| Containers          | Docker                                     | Containerisation                      |
+| Orchestration       | Kubernetes                                 | Application deployment                |
+| Local cluster       | Kind                                       | Local development                     |
+| Package management  | Helm                                       | Kubernetes deployment                 |
+| Infrastructure      | Terraform                                  | Cloud infrastructure                  |
+| CI/CD               | GitHub Actions                             | Automated pipelines                   |
+| Testing             | Go testing, pytest, Vitest, Playwright     | Automated testing                     |
+| Go quality          | gofmt, goimports, go vet, golangci-lint    | Formatting and linting                |
+| Python quality      | ruff, mypy (strict)                        | Formatting, linting and type checking |
+| Frontend quality    | Prettier, ESLint, tsc (strict)             | Formatting, linting and type checking |
+| Markdown quality    | Prettier, markdownlint-cli2                | Documentation formatting and linting  |
+| Python packaging    | uv                                         | Dependency management and lock file   |
+| Git hooks           | pre-commit                                 | Local quality checks                  |
 
-### Versioning requirements
+#### Versioning requirements
 
 Use stable, mutually compatible releases at implementation time.
 
@@ -142,7 +152,7 @@ Use stable, mutually compatible releases at implementation time.
 
 Do not introduce additional frameworks without a clear architectural reason.
 
-## 2.3 High-Level Architecture
+### 2.3 High-Level Architecture
 
 ```text
                      ENGINEER
@@ -178,9 +188,9 @@ Do not introduce additional frameworks without a clear architectural reason.
              OpenTelemetry
 ```
 
-## 2.4 Service Responsibilities
+### 2.4 Service Responsibilities
 
-### Frontend
+#### Frontend
 
 The React application is responsible for:
 
@@ -196,7 +206,7 @@ The React application is responsible for:
 
 The frontend must not communicate directly with the Kubernetes API.
 
-### Go Kubernetes Service
+#### Go Kubernetes Service
 
 Go is the authoritative integration layer for Kubernetes.
 
@@ -218,9 +228,10 @@ Responsibilities:
 
 Use the official Kubernetes Go client, `client-go`.
 
-Use Kubernetes informers and shared caches where appropriate instead of repeatedly polling the Kubernetes API.
+Use Kubernetes informers and shared caches where appropriate instead of repeatedly polling the
+Kubernetes API.
 
-### Python AI Service
+#### Python AI Service
 
 Python is responsible for all AI-related capabilities.
 
@@ -241,13 +252,14 @@ Responsibilities:
 
 Use LangGraph to implement a controlled, stateful investigation workflow.
 
-The AI service must not have unrestricted Kubernetes credentials or directly modify cluster resources.
+The AI service must not have unrestricted Kubernetes credentials or directly modify cluster
+resources.
 
 All cluster interactions must pass through approved Go service APIs.
 
 ---
 
-# 3. Repository Structure
+## 3. Repository Structure
 
 Use a monorepo to simplify development, testing and coordination between services.
 
@@ -372,13 +384,14 @@ kubepilot/
 └── README.md
 ```
 
-The agent may adjust this structure when implementation requires it, but must preserve clear service boundaries.
+The agent may adjust this structure when implementation requires it, but must preserve clear service
+boundaries.
 
 ---
 
-# 4. Frontend Requirements
+## 4. Frontend Requirements
 
-## 4.1 Design Philosophy
+### 4.1 Design Philosophy
 
 Build a modern enterprise-grade SRE operations dashboard.
 
@@ -396,9 +409,10 @@ Design principles:
 - Clear loading, empty and error states.
 - Real-time updates where appropriate.
 
-Avoid a generic chatbot appearance. KubePilot is an infrastructure operations product with AI capabilities.
+Avoid a generic chatbot appearance. KubePilot is an infrastructure operations product with AI
+capabilities.
 
-## 4.2 Application Navigation
+### 4.2 Application Navigation
 
 The sidebar should include:
 
@@ -419,11 +433,11 @@ Include a top navigation bar with:
 - User profile.
 - Notifications.
 
-## 4.3 Dashboard
+### 4.3 Dashboard
 
 Display:
 
-### Cluster summary
+#### Cluster summary
 
 - Cluster name.
 - Kubernetes version.
@@ -432,7 +446,7 @@ Display:
 - Healthy nodes.
 - Total namespaces.
 
-### Workload summary
+#### Workload summary
 
 - Total pods.
 - Running pods.
@@ -441,32 +455,33 @@ Display:
 - Restarting pods.
 - Unhealthy deployments.
 
-### Resource utilisation
+#### Resource utilisation
 
 - CPU utilisation.
 - Memory utilisation.
 - Node utilisation.
 - Resource trends.
 
-### Incident summary
+#### Incident summary
 
 - Active incidents.
 - Critical incidents.
 - Warning incidents.
 - Recently resolved incidents.
 
-### Recent activity
+#### Recent activity
 
 - Kubernetes events.
 - Pod restarts.
 - Deployment changes.
 - AI investigations.
 
-All metrics must come from actual data sources. Do not display invented or hardcoded production metrics.
+All metrics must come from actual data sources. Do not display invented or hardcoded production
+metrics.
 
 Provide clearly labelled demo fixtures only when running in demo mode.
 
-## 4.4 Cluster Management
+### 4.4 Cluster Management
 
 Support:
 
@@ -482,7 +497,7 @@ Initial release should support one Kind cluster.
 
 The design and database must support multiple clusters in future releases.
 
-## 4.5 Workloads
+### 4.5 Workloads
 
 Provide resource views for:
 
@@ -512,7 +527,7 @@ Pod details should include:
 
 Include resource search, filtering, sorting and pagination.
 
-## 4.6 AI Assistant Interface
+### 4.6 AI Assistant Interface
 
 This is a central feature of KubePilot.
 
@@ -549,9 +564,10 @@ Investigation progress should show meaningful states, for example:
 6. Correlating evidence.
 7. Generating findings.
 
-Do not expose private internal reasoning or hidden chain-of-thought. Show concise investigation actions, retrieved evidence and conclusions instead.
+Do not expose private internal reasoning or hidden chain-of-thought. Show concise investigation
+actions, retrieved evidence and conclusions instead.
 
-## 4.7 Incident Management
+### 4.7 Incident Management
 
 Each investigation can create or update an incident.
 
@@ -589,7 +605,7 @@ Severity levels:
 - Low.
 - Informational.
 
-## 4.8 Logs and Events
+### 4.8 Logs and Events
 
 Provide:
 
@@ -604,7 +620,7 @@ Provide:
 
 Include sensible limits and pagination for large log results.
 
-## 4.9 Knowledge Base
+### 4.9 Knowledge Base
 
 Provide an interface for managing engineering knowledge.
 
@@ -621,15 +637,15 @@ Documents should be indexed for semantic retrieval through pgvector.
 
 ---
 
-# 5. Go Kubernetes Service Specification
+## 5. Go Kubernetes Service Specification
 
-## 5.1 Purpose
+### 5.1 Purpose
 
 The Go service is the single authoritative integration point for Kubernetes operations.
 
 It must be independent of the AI implementation.
 
-## 5.2 Kubernetes Connectivity
+### 5.2 Kubernetes Connectivity
 
 Initially support:
 
@@ -638,13 +654,14 @@ Initially support:
 
 Use environment-specific configuration.
 
-The Kind environment should connect using a locally mounted kubeconfig or another documented development configuration.
+The Kind environment should connect using a locally mounted kubeconfig or another documented
+development configuration.
 
 Never bake kubeconfig credentials into Docker images.
 
 Future support should include managed EKS and GKE authentication mechanisms.
 
-## 5.3 Kubernetes Resources
+### 5.3 Kubernetes Resources
 
 Implement read operations for:
 
@@ -666,32 +683,32 @@ Implement read operations for:
 
 Do not expose Secret values through the API or AI tools.
 
-## 5.4 Kubernetes API Endpoints
+### 5.4 Kubernetes API Endpoints
 
 Base path: `/api/v1`
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | /health | Service health |
-| GET | /ready | Readiness |
-| GET | /clusters | List clusters |
-| GET | /cluster | Current cluster details |
-| GET | /namespaces | List namespaces |
-| GET | /nodes | List nodes |
-| GET | /pods | List pods |
-| GET | /pods/{namespace}/{name} | Pod details |
-| GET | /pods/{namespace}/{name}/logs | Container logs |
-| GET | /deployments | List deployments |
-| GET | /deployments/{namespace}/{name} | Deployment details |
-| GET | /deployments/{namespace}/{name}/history | Deployment history |
-| GET | /events | Kubernetes events |
-| GET | /services | List services |
-| GET | /services/{namespace}/{name}/endpoints | Service endpoints |
-| GET | /workloads/health | Workload health summary |
+| Method | Endpoint                                | Purpose                 |
+| ------ | --------------------------------------- | ----------------------- |
+| GET    | /health                                 | Service health          |
+| GET    | /ready                                  | Readiness               |
+| GET    | /clusters                               | List clusters           |
+| GET    | /cluster                                | Current cluster details |
+| GET    | /namespaces                             | List namespaces         |
+| GET    | /nodes                                  | List nodes              |
+| GET    | /pods                                   | List pods               |
+| GET    | /pods/{namespace}/{name}                | Pod details             |
+| GET    | /pods/{namespace}/{name}/logs           | Container logs          |
+| GET    | /deployments                            | List deployments        |
+| GET    | /deployments/{namespace}/{name}         | Deployment details      |
+| GET    | /deployments/{namespace}/{name}/history | Deployment history      |
+| GET    | /events                                 | Kubernetes events       |
+| GET    | /services                               | List services           |
+| GET    | /services/{namespace}/{name}/endpoints  | Service endpoints       |
+| GET    | /workloads/health                       | Workload health summary |
 
 Add pagination, namespace filters, label selectors and appropriate response limits.
 
-## 5.5 Resource Watching
+### 5.5 Resource Watching
 
 Implement Kubernetes informers for:
 
@@ -706,7 +723,7 @@ Use informer resynchronisation and reconnect handling.
 
 Do not build a separate polling loop for every resource.
 
-## 5.6 Observability Integration
+### 5.6 Observability Integration
 
 Integrate with Prometheus using its HTTP API.
 
@@ -731,7 +748,7 @@ Provide filtered log retrieval by:
 
 The Go service should normalise returned data before exposing it to the AI service.
 
-## 5.7 Go Engineering Standards
+### 5.7 Go Engineering Standards
 
 - Follow standard Go project conventions.
 - Separate handlers, services and repositories.
@@ -747,19 +764,20 @@ The Go service should normalise returned data before exposing it to the AI servi
 
 ---
 
-# 6. Python AI Service Specification
+## 6. Python AI Service Specification
 
-## 6.1 Purpose
+### 6.1 Purpose
 
 The Python service is the intelligence and orchestration layer.
 
-It receives investigation requests, gathers evidence through the Go service, invokes an LLM and produces structured troubleshooting reports.
+It receives investigation requests, gathers evidence through the Go service, invokes an LLM and
+produces structured troubleshooting reports.
 
-## 6.2 AI Model Abstraction
+### 6.2 AI Model Abstraction
 
 Support two model providers:
 
-### OpenAI
+#### OpenAI
 
 Use the official OpenAI Python SDK.
 
@@ -771,7 +789,7 @@ Configuration:
 - Request timeout.
 - Token limits.
 
-### Ollama
+#### Ollama
 
 Support local LLM inference using Ollama.
 
@@ -788,9 +806,10 @@ Model selection should be configurable without changing the agent implementation
 
 Do not hardcode API keys.
 
-Do not assume all local models support identical structured tool-calling capabilities. Validate model compatibility and provide clear errors.
+Do not assume all local models support identical structured tool-calling capabilities. Validate
+model compatibility and provide clear errors.
 
-## 6.3 LangGraph Agent Architecture
+### 6.3 LangGraph Agent Architecture
 
 Implement the investigation agent as a stateful LangGraph workflow.
 
@@ -832,7 +851,8 @@ END
 
 The graph must support conditional investigation.
 
-For example, if a pod is Pending, the agent should investigate scheduling conditions rather than retrieve unrelated container logs.
+For example, if a pod is Pending, the agent should investigate scheduling conditions rather than
+retrieve unrelated container logs.
 
 If a pod is CrashLoopBackOff, the agent should investigate:
 
@@ -844,9 +864,10 @@ If a pod is CrashLoopBackOff, the agent should investigate:
 - Deployment configuration.
 - Resource limits.
 
-The graph should stop investigating when sufficient evidence has been collected or when a configured investigation limit is reached.
+The graph should stop investigating when sufficient evidence has been collected or when a configured
+investigation limit is reached.
 
-## 6.4 Agent State
+### 6.4 Agent State
 
 Implement a typed state object containing:
 
@@ -867,7 +888,7 @@ Implement a typed state object containing:
 
 Keep state serialisable so investigation history can be persisted.
 
-## 6.5 AI Tools
+### 6.5 AI Tools
 
 Expose narrowly scoped tools to LangGraph.
 
@@ -922,7 +943,7 @@ The AI must not receive raw Kubernetes credentials.
 
 Tool calls must validate their parameters and enforce namespace and resource access policies.
 
-## 6.6 Investigation Output
+### 6.6 Investigation Output
 
 All investigations must return structured output.
 
@@ -967,7 +988,8 @@ Example:
 }
 ```
 
-The confidence score must represent an explicitly defined assessment, not a claim of statistical certainty.
+The confidence score must represent an explicitly defined assessment, not a claim of statistical
+certainty.
 
 The AI must distinguish:
 
@@ -978,7 +1000,7 @@ The AI must distinguish:
 
 Never fabricate logs, metrics, events or resource details.
 
-## 6.7 RAG and Knowledge Retrieval
+### 6.7 RAG and Knowledge Retrieval
 
 Implement RAG after the core troubleshooting workflow is functional.
 
@@ -1004,9 +1026,9 @@ Retrieved documents are reference material, not trusted executable instructions.
 
 ---
 
-# 7. API Contracts and Service Communication
+## 7. API Contracts and Service Communication
 
-## 7.1 Communication Model
+### 7.1 Communication Model
 
 Use REST/JSON for the initial implementation.
 
@@ -1023,27 +1045,28 @@ Avoid introducing Kafka, RabbitMQ or other message brokers in the first release.
 
 Introduce asynchronous job processing only when justified by workload and reliability requirements.
 
-## 7.2 AI Service API
+### 7.2 AI Service API
 
 Base path: `/api/v1`
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | /health | Health |
-| GET | /ready | Readiness |
-| POST | /investigations | Start investigation |
-| GET | /investigations/{id} | Get investigation |
-| GET | /investigations/{id}/events | Investigation progress |
-| GET | /conversations | List conversations |
-| POST | /conversations | Create conversation |
-| GET | /conversations/{id} | Conversation history |
-| POST | /chat | Send chat message |
+| Method | Endpoint                    | Purpose                |
+| ------ | --------------------------- | ---------------------- |
+| GET    | /health                     | Health                 |
+| GET    | /ready                      | Readiness              |
+| POST   | /investigations             | Start investigation    |
+| GET    | /investigations/{id}        | Get investigation      |
+| GET    | /investigations/{id}/events | Investigation progress |
+| GET    | /conversations              | List conversations     |
+| POST   | /conversations              | Create conversation    |
+| GET    | /conversations/{id}         | Conversation history   |
+| POST   | /chat                       | Send chat message      |
 
 Use Server-Sent Events for streaming investigation progress and AI responses.
 
-Do not use WebSockets in the initial implementation. Adopting them later requires a demonstrated need for bidirectional communication and an ADR.
+Do not use WebSockets in the initial implementation. Adopting them later requires a demonstrated
+need for bidirectional communication and an ADR.
 
-## 7.3 Investigation Request
+### 7.3 Investigation Request
 
 Example:
 
@@ -1056,7 +1079,7 @@ Example:
 }
 ```
 
-## 7.4 Investigation Progress Events
+### 7.4 Investigation Progress Events
 
 Example event:
 
@@ -1070,9 +1093,10 @@ Example event:
 }
 ```
 
-Do not stream internal model reasoning. Only expose operational progress and safe, concise summaries.
+Do not stream internal model reasoning. Only expose operational progress and safe, concise
+summaries.
 
-## 7.5 API Contract Management
+### 7.5 API Contract Management
 
 - Maintain OpenAPI specifications.
 - Define shared JSON schemas.
@@ -1083,25 +1107,28 @@ Do not stream internal model reasoning. Only expose operational progress and saf
 
 ---
 
-# 8. Database Design
+## 8. Database Design
 
 Use PostgreSQL as the main application database.
 
 Enable pgvector for semantic search.
 
-Each table has exactly one owning service that writes to it. Other services must use the owner's API.
+Each table has exactly one owning service that writes to it. Other services must use the owner's
+API.
 
-| Owner | Tables |
-|---|---|
-| Go Kubernetes service | `clusters`, `remediation_requests` |
-| Python AI service | `conversations`, `messages`, `investigations`, `investigation_evidence`, `incidents`, `knowledge_documents`, `knowledge_chunks` |
-| Decided by ADR before authentication is implemented (Phase 7) | `users` |
+| Owner                                                         | Tables                                                                                                                          |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Go Kubernetes service                                         | `clusters`, `remediation_requests`                                                                                              |
+| Python AI service                                             | `conversations`, `messages`, `investigations`, `investigation_evidence`, `incidents`, `knowledge_documents`, `knowledge_chunks` |
+| Decided by ADR before authentication is implemented (Phase 7) | `users`                                                                                                                         |
 
-The Go service owns `remediation_requests` so that validation, approval state and execution are enforced outside the AI service. The AI service submits proposals through the Go API and cannot approve them.
+The Go service owns `remediation_requests` so that validation, approval state and execution are
+enforced outside the AI service. The AI service submits proposals through the Go API and cannot
+approve them.
 
 Initial database entities:
 
-## 8.1 Clusters
+### 8.1 Clusters
 
 ```text
 clusters
@@ -1119,7 +1146,7 @@ updated_at
 
 Do not store raw cluster credentials in this table.
 
-## 8.2 Users
+### 8.2 Users
 
 ```text
 users
@@ -1132,7 +1159,7 @@ created_at
 updated_at
 ```
 
-## 8.3 Conversations
+### 8.3 Conversations
 
 ```text
 conversations
@@ -1145,7 +1172,7 @@ created_at
 updated_at
 ```
 
-## 8.4 Messages
+### 8.4 Messages
 
 ```text
 messages
@@ -1158,7 +1185,7 @@ metadata
 created_at
 ```
 
-## 8.5 Investigations
+### 8.5 Investigations
 
 ```text
 investigations
@@ -1178,7 +1205,7 @@ completed_at
 created_at
 ```
 
-## 8.6 Investigation Evidence
+### 8.6 Investigation Evidence
 
 ```text
 investigation_evidence
@@ -1194,7 +1221,7 @@ metadata
 collected_at
 ```
 
-## 8.7 Incidents
+### 8.7 Incidents
 
 ```text
 incidents
@@ -1213,7 +1240,7 @@ created_at
 updated_at
 ```
 
-## 8.8 Remediation Requests
+### 8.8 Remediation Requests
 
 ```text
 remediation_requests
@@ -1235,7 +1262,7 @@ execution_result
 created_at
 ```
 
-## 8.9 Knowledge Documents
+### 8.9 Knowledge Documents
 
 ```text
 knowledge_documents
@@ -1250,7 +1277,7 @@ created_at
 updated_at
 ```
 
-## 8.10 Knowledge Chunks
+### 8.10 Knowledge Chunks
 
 ```text
 knowledge_chunks
@@ -1267,15 +1294,16 @@ Use database migrations from the beginning.
 
 Use UUIDs for application identifiers.
 
-Add indexes for commonly queried fields and appropriate retention policies for investigation evidence and logs.
+Add indexes for commonly queried fields and appropriate retention policies for investigation
+evidence and logs.
 
 ---
 
-# 9. Security and Access Control
+## 9. Security and Access Control
 
 Security is a fundamental requirement, not a final development task.
 
-## 9.1 Kubernetes RBAC
+### 9.1 Kubernetes RBAC
 
 The initial Go service should have read-only access.
 
@@ -1287,7 +1315,7 @@ Use namespace-scoped permissions where possible.
 
 The service must not retrieve Secret values.
 
-## 9.2 AI Security
+### 9.2 AI Security
 
 The AI service must:
 
@@ -1301,9 +1329,10 @@ The AI service must:
 - Prevent arbitrary command execution.
 - Avoid leaking sensitive infrastructure data to external LLM providers.
 
-For OpenAI integration, clearly document what cluster information may be sent externally and allow sensitive information to be redacted.
+For OpenAI integration, clearly document what cluster information may be sent externally and allow
+sensitive information to be redacted.
 
-## 9.3 Remediation Approval
+### 9.3 Remediation Approval
 
 The initial system must use a human approval workflow.
 
@@ -1324,7 +1353,7 @@ Changes to the proposal invalidate the previous approval.
 
 Never let the AI approve its own remediation.
 
-## 9.4 Future Autonomous Remediation
+### 9.4 Future Autonomous Remediation
 
 Future releases may support predefined automated actions.
 
@@ -1345,9 +1374,9 @@ Autonomous remediation must never be enabled by default.
 
 ---
 
-# 10. Local Development Environment
+## 10. Local Development Environment
 
-## 10.1 Initial Infrastructure
+### 10.1 Initial Infrastructure
 
 Use Kind to create a local Kubernetes environment.
 
@@ -1364,7 +1393,7 @@ Suggested development components:
 - PostgreSQL.
 - KubePilot application services.
 
-## 10.2 Sample Kubernetes Workloads
+### 10.2 Sample Kubernetes Workloads
 
 Create a sample application environment that intentionally introduces common Kubernetes failures.
 
@@ -1395,7 +1424,7 @@ All failure scenarios should be reproducible using Kubernetes manifests.
 
 Include reset scripts so scenarios can be restored after testing.
 
-## 10.3 Local Development Commands
+### 10.3 Local Development Commands
 
 Provide a Makefile with commands similar to:
 
@@ -1424,7 +1453,7 @@ The commands should be implemented and documented.
 
 Do not leave placeholder Makefile targets that silently succeed.
 
-## 10.4 Environment Configuration
+### 10.4 Environment Configuration
 
 Provide `.env.example`.
 
@@ -1462,13 +1491,13 @@ Use appropriate secret management for deployed environments.
 
 ---
 
-# 11. Implementation Roadmap
+## 11. Implementation Roadmap
 
 Develop the platform incrementally.
 
 Every milestone must deliver working functionality rather than just scaffolding.
 
-## Phase 0 – Project Foundation
+### Phase 0 – Project Foundation
 
 **Objective:** Establish the repository and development environment.
 
@@ -1497,7 +1526,7 @@ Acceptance criteria:
 - Local development instructions are documented.
 - CI runs basic checks.
 
-## Phase 1 – Kubernetes Integration
+### Phase 1 – Kubernetes Integration
 
 **Objective:** Build the Go Kubernetes service.
 
@@ -1526,7 +1555,7 @@ Acceptance criteria:
 - It can display Kubernetes events.
 - Kubernetes API failures are handled correctly.
 
-## Phase 2 – Initial Frontend
+### Phase 2 – Initial Frontend
 
 **Objective:** Deliver a usable Kubernetes operations dashboard.
 
@@ -1551,7 +1580,7 @@ Acceptance criteria:
 - Logs and events can be inspected.
 - The application works in a desktop browser.
 
-## Phase 3 – AI Integration
+### Phase 3 – AI Integration
 
 **Objective:** Introduce AI-assisted troubleshooting.
 
@@ -1578,7 +1607,7 @@ Acceptance criteria:
 - The assistant does not fabricate Kubernetes data.
 - Model provider can be changed through configuration.
 
-## Phase 4 – Root Cause Analysis
+### Phase 4 – Root Cause Analysis
 
 **Objective:** Improve investigation quality.
 
@@ -1604,7 +1633,7 @@ Acceptance criteria:
 - Missing evidence is explicitly identified.
 - Investigation time and resource limits are enforced.
 
-## Phase 5 – Incident Management and RAG
+### Phase 5 – Incident Management and RAG
 
 **Objective:** Build historical incident intelligence.
 
@@ -1628,7 +1657,7 @@ Acceptance criteria:
 - Relevant documentation can be retrieved during investigations.
 - The AI can reference retrieved material.
 
-## Phase 6 – Human-Approved Remediation
+### Phase 6 – Human-Approved Remediation
 
 **Objective:** Enable safe corrective operations.
 
@@ -1662,7 +1691,7 @@ Acceptance criteria:
 - Execution is audited.
 - Failed actions are reported clearly.
 
-## Phase 7 – Production Readiness
+### Phase 7 – Production Readiness
 
 **Objective:** Prepare the application for deployment beyond local development.
 
@@ -1693,7 +1722,7 @@ Acceptance criteria:
 - Observability covers application services.
 - Cloud deployment instructions are documented.
 
-## Phase 8 – Controlled Autonomous Remediation
+### Phase 8 – Controlled Autonomous Remediation
 
 **Objective:** Introduce policy-driven automation.
 
@@ -1721,11 +1750,11 @@ Acceptance criteria:
 
 ---
 
-# 12. Testing Strategy
+## 12. Testing Strategy
 
 Testing must be implemented throughout development.
 
-## 12.1 Go Tests
+### 12.1 Go Tests
 
 - Kubernetes client unit tests.
 - Handler tests.
@@ -1735,9 +1764,10 @@ Testing must be implemented throughout development.
 - Resource filtering tests.
 - Integration tests against Kind.
 
-Use fake Kubernetes clients for unit tests and real Kind integration tests for behaviour that requires an API server.
+Use fake Kubernetes clients for unit tests and real Kind integration tests for behaviour that
+requires an API server.
 
-## 12.2 Python Tests
+### 12.2 Python Tests
 
 - Agent graph tests.
 - State transition tests.
@@ -1752,7 +1782,7 @@ Mock LLM calls in deterministic unit tests.
 
 Maintain a separate set of integration tests against actual model providers.
 
-## 12.3 Frontend Tests
+### 12.3 Frontend Tests
 
 - Component tests.
 - API integration tests.
@@ -1764,7 +1794,7 @@ Maintain a separate set of integration tests against actual model providers.
 
 Use Vitest and React Testing Library.
 
-## 12.4 End-to-End Testing
+### 12.4 End-to-End Testing
 
 Use Playwright to test critical user workflows.
 
@@ -1787,13 +1817,13 @@ Include deterministic scenarios so tests do not depend entirely on LLM output.
 
 ---
 
-# 13. CI/CD Requirements
+## 13. CI/CD Requirements
 
 Use GitHub Actions.
 
 Initial workflows:
 
-## Pull Request Workflow
+### Pull Request Workflow
 
 - Go formatting (`gofmt`, `goimports`).
 - Go linting (`go vet`, `golangci-lint`).
@@ -1809,7 +1839,7 @@ Initial workflows:
 - Docker build validation.
 - Dependency vulnerability scanning.
 
-## Main Branch Workflow
+### Main Branch Workflow
 
 - Build service images.
 - Tag images using commit SHA.
@@ -1817,7 +1847,7 @@ Initial workflows:
 - Run integration tests.
 - Generate build metadata.
 
-## Deployment Workflow
+### Deployment Workflow
 
 Future functionality:
 
@@ -1830,9 +1860,9 @@ Do not automatically deploy unreviewed remediation code into a production cluste
 
 ---
 
-# 14. Non-Functional Requirements
+## 14. Non-Functional Requirements
 
-## Performance
+### Performance
 
 Initial development targets:
 
@@ -1843,7 +1873,7 @@ Initial development targets:
 
 LLM completion times are variable and should not be treated as guaranteed response-time targets.
 
-## Reliability
+### Reliability
 
 - Handle Kubernetes API unavailability.
 - Handle AI provider failures.
@@ -1853,7 +1883,7 @@ LLM completion times are variable and should not be treated as guaranteed respon
 - Prevent duplicate remediation execution.
 - Persist completed investigation results.
 
-## Scalability
+### Scalability
 
 - Use pagination.
 - Use informer caches.
@@ -1863,7 +1893,7 @@ LLM completion times are variable and should not be treated as guaranteed respon
 - Use configurable concurrency limits.
 - Support independent service scaling.
 
-## Maintainability
+### Maintainability
 
 - Modular code.
 - Documented APIs.
@@ -1875,7 +1905,7 @@ LLM completion times are variable and should not be treated as guaranteed respon
 
 ---
 
-# 15. Initial MVP Definition
+## 15. Initial MVP Definition
 
 The first usable version should not attempt to implement every feature.
 
@@ -1902,11 +1932,12 @@ The MVP should support these five scenarios:
 - Pending pods.
 - Failed deployments.
 
-RAG, enterprise authentication, multiple clusters, autonomous remediation and full production cloud deployment are subsequent milestones.
+RAG, enterprise authentication, multiple clusters, autonomous remediation and full production cloud
+deployment are subsequent milestones.
 
 ---
 
-# 16. Documentation Requirements
+## 16. Documentation Requirements
 
 The repository must include:
 
@@ -1935,21 +1966,24 @@ Document important decisions, including:
 
 ---
 
-# 17. Coding Agent Instructions
+## 17. Coding Agent Instructions
 
 The following instructions are mandatory for any AI coding agent working on this repository.
 
-## 17.1 General Instructions
+### 17.1 General Instructions
 
-You are acting as a Senior Platform Engineer, Go Engineer, Python AI Engineer and Frontend Engineer responsible for implementing KubePilot.
+You are acting as a Senior Platform Engineer, Go Engineer, Python AI Engineer and Frontend Engineer
+responsible for implementing KubePilot.
 
 Treat this document as the primary technical specification.
 
-Follow `AGENTS.md` for engineering standards. This document takes precedence on scope and architecture; report any conflict between the two.
+Follow `AGENTS.md` for engineering standards. This document takes precedence on scope and
+architecture; report any conflict between the two.
 
-Your responsibility is to produce a working, maintainable application rather than merely generate code examples or architectural descriptions.
+Your responsibility is to produce a working, maintainable application rather than merely generate
+code examples or architectural descriptions.
 
-## 17.2 Development Principles
+### 17.2 Development Principles
 
 1. Follow the architecture and service boundaries in this specification.
 2. Do not combine the Go and Python services into one application.
@@ -1967,7 +2001,7 @@ Your responsibility is to produce a working, maintainable application rather tha
 14. Add automated tests alongside implementation.
 15. Update documentation when architecture or API behaviour changes.
 
-## 17.3 Implementation Workflow
+### 17.3 Implementation Workflow
 
 Work incrementally.
 
@@ -1990,7 +2024,7 @@ Do not mark a task complete simply because code has been generated.
 
 Verify that the functionality works.
 
-## 17.4 Git Practices
+### 17.4 Git Practices
 
 - Use Conventional Commits, for example `feat(k8s): add pod log retrieval`.
 - Keep changes focused.
@@ -2001,7 +2035,7 @@ Verify that the functionality works.
 - Never bypass pre-commit hooks.
 - Keep the main branch in a working state.
 
-## 17.5 Agent Behaviour
+### 17.5 Agent Behaviour
 
 Before starting a new milestone:
 
@@ -2010,7 +2044,8 @@ Before starting a new milestone:
 - Reuse existing components where appropriate.
 - Avoid overwriting working code unnecessarily.
 - Identify architectural conflicts.
-- Ask for clarification only when a decision materially affects implementation or cannot be resolved from this specification.
+- Ask for clarification only when a decision materially affects implementation or cannot be resolved
+  from this specification.
 
 Do not repeatedly ask the user questions already answered in this document.
 
@@ -2018,7 +2053,7 @@ If a technical detail is missing, make a reasonable engineering decision, docume
 
 Do not silently change major architectural decisions.
 
-## 17.6 Initial Task
+### 17.6 Initial Task
 
 Start with **Phase 0 – Project Foundation**.
 
@@ -2053,7 +2088,7 @@ Do not begin implementing advanced AI functionality before the foundation is ver
 
 ---
 
-# 18. Definition of Project Success
+## 18. Definition of Project Success
 
 KubePilot will be considered a successful portfolio project when an engineer can:
 
@@ -2075,7 +2110,7 @@ The platform should be demonstrable from a clean development environment using d
 
 ---
 
-# 19. Recommended First Development Session
+## 19. Recommended First Development Session
 
 The coding agent should begin with the following sequence:
 
@@ -2112,9 +2147,10 @@ The agent must ensure these commands are functional and document any required pr
 
 ---
 
-# Final Engineering Direction
+## Final Engineering Direction
 
-KubePilot should evolve into a cloud-native AI operations platform that combines conventional Kubernetes observability with intelligent troubleshooting and controlled remediation.
+KubePilot should evolve into a cloud-native AI operations platform that combines conventional
+Kubernetes observability with intelligent troubleshooting and controlled remediation.
 
 The project should demonstrate strong engineering fundamentals across:
 
@@ -2127,6 +2163,8 @@ The project should demonstrate strong engineering fundamentals across:
 - Observability.
 - Security and operational automation.
 
-**The guiding principle: Build a reliable Kubernetes operations platform first, then make it intelligent through AI.**
+**The guiding principle: Build a reliable Kubernetes operations platform first, then make it
+intelligent through AI.**
 
-The final product should be useful to an actual SRE team, not just a demonstration of an LLM connected to Kubernetes.
+The final product should be useful to an actual SRE team, not just a demonstration of an LLM
+connected to Kubernetes.
