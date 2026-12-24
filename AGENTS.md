@@ -339,15 +339,27 @@ Verify documented commands before committing them.
 ## 15. Agent workflow
 
 1. Read the relevant plan section and inspect existing code before editing.
-2. Stay within the requested task and current phase.
-3. Reuse existing patterns. Do not overwrite unrelated work.
-4. For missing minor details, make a reasonable choice and document it. Ask when a decision
+2. Check open GitHub issues for the active milestone (`gh issue list --milestone "..."`) before
+   starting work.
+3. Stay within the requested task and current phase.
+4. Reuse existing patterns. Do not overwrite unrelated work.
+5. For missing minor details, make a reasonable choice and document it. Ask when a decision
    materially affects architecture, security or scope.
-5. Implement working behaviour with tests, not placeholder code or commands that silently succeed.
-6. Run the relevant format, lint, type, test and build checks.
-7. Report what changed, what was verified and what remains. Never claim a check passed if it was not
+6. Implement working behaviour with tests, not placeholder code or commands that silently succeed.
+7. Run the relevant format, lint, type, test and build checks.
+8. Report what changed, what was verified and what remains. Never claim a check passed if it was not
    run.
-8. Do not commit, push or change a non-local cluster unless asked.
+9. Do not commit, push or change a non-local cluster unless asked.
+
+### Project tracking
+
+- GitHub Issues and Milestones are the single source of truth for task tracking.
+- Milestones map 1:1 to phases in `plans/project.md` (e.g. `Phase 0 – Project Foundation`).
+- Every task issue uses the matching scope label (`k8s`, `ai`, `ui`, `infra`, `contracts`, `db`,
+  `docs`, `ci`) and includes acceptance criteria.
+- Link PRs to issues with `Closes #<id>` so status updates automatically on merge.
+- When handing off or discovering follow-up work, comment on the active issue or open a new issue in
+  the appropriate milestone.
 
 Use Makefile targets as the standard interface once they exist: `make lint`, `make test` and
 `make build`.
