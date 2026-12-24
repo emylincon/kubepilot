@@ -3,7 +3,8 @@
 
 **Document type:** Technical Project Specification and Agent Implementation Blueprint  
 **Project status:** Approved for development  
-**Version:** 1.0  
+**Version:** 1.1  
+**Engineering standards:** See `AGENTS.md` in the repository root  
 **Project type:** Personal engineering / portfolio project  
 **Architecture:** Polyglot microservices (Go + Python + TypeScript)  
 **Initial deployment:** Local Kubernetes using Kind  
@@ -83,7 +84,7 @@ The platform consists of three primary application components:
 
 Supporting infrastructure includes PostgreSQL, Prometheus, Loki and Grafana.
 
-The frontend communicates with the backend services through a unified API boundary. The Go service owns Kubernetes integration, while the Python service owns AI reasoning and orchestration.
+The frontend communicates with the backend services through a single API origin, provided by a thin reverse proxy. The proxy only routes requests and contains no business logic; it is not a separate application service. The Go service owns Kubernetes integration, while the Python service owns AI reasoning and orchestration.
 
 The services should be independently deployable and containerised.
 
@@ -100,7 +101,8 @@ The services should be independently deployable and containerised.
 | Icons | Lucide | UI icons |
 | Kubernetes service | Go | Infrastructure integration |
 | Kubernetes SDK | client-go | Kubernetes API |
-| Backend API | Go HTTP framework / standard library | API and resource operations |
+| Backend API | Go standard library (`net/http`) preferred | API and resource operations |
+| API routing | Thin reverse proxy | Single browser origin; routing only |
 | AI service | Python | AI orchestration |
 | AI API | FastAPI | AI service endpoints |
 | AI framework | LangGraph | Agent workflows |
@@ -118,7 +120,13 @@ The services should be independently deployable and containerised.
 | Package management | Helm | Kubernetes deployment |
 | Infrastructure | Terraform | Cloud infrastructure |
 | CI/CD | GitHub Actions | Automated pipelines |
-| Testing | Go testing, pytest, Vitest | Automated testing |
+| Testing | Go testing, pytest, Vitest, Playwright | Automated testing |
+| Go quality | gofmt, goimports, go vet, golangci-lint | Formatting and linting |
+| Python quality | ruff, mypy (strict) | Formatting, linting and type checking |
+| Frontend quality | Prettier, ESLint, tsc (strict) | Formatting, linting and type checking |
+| Markdown quality | Prettier, markdownlint-cli2 | Documentation formatting and linting |
+| Python packaging | uv | Dependency management and lock file |
+| Git hooks | pre-commit | Local quality checks |
 
 ### Versioning requirements
 
@@ -126,8 +134,8 @@ Use stable, mutually compatible releases at implementation time.
 
 - Pin application dependencies.
 - Commit Go `go.mod` and `go.sum`.
-- Commit Python dependency lock files.
-- Use a Node package lock file.
+- Manage Python dependencies with `uv` and commit `uv.lock`.
+- Manage Node dependencies with `npm` and commit `package-lock.json`.
 - Pin container image versions.
 - Avoid unpinned `latest` images.
 - Document supported versions in the repository.
@@ -143,7 +151,7 @@ Do not introduce additional frameworks without a clear architectural reason.
               REACT + TYPESCRIPT UI
                          |
                          v
-                UNIFIED API LAYER
+               THIN REVERSE PROXY
                          |
              +-----------+-----------+
              |                       |
@@ -272,7 +280,8 @@ kubepilot/
 │   │   └── App.tsx
 │   ├── tests/
 │   ├── Dockerfile
-│   └── package.json
+│   ├── package.json
+│   └── package-lock.json
 │
 ├── services/
 │   │
@@ -315,8 +324,8 @@ kubepilot/
 │       │   ├── models/
 │       │   └── config/
 │       ├── tests/
-│       ├── requirements/
 │       ├── pyproject.toml
+│       ├── uv.lock
 │       └── Dockerfile
 │
 ├── infrastructure/
@@ -357,6 +366,8 @@ kubepilot/
 ├── Makefile
 ├── .env.example
 ├── .gitignore
+├── .pre-commit-config.yaml
+├── AGENTS.md
 ├── CONTRIBUTING.md
 └── README.md
 ```
@@ -726,7 +737,7 @@ The Go service should normalise returned data before exposing it to the AI servi
 - Separate handlers, services and repositories.
 - Use context propagation.
 - Configure HTTP timeouts.
-- Use structured logging.
+- Use structured logging through `log/slog`.
 - Handle Kubernetes API errors explicitly.
 - Add unit and integration tests.
 - Use dependency injection where beneficial.
@@ -1001,9 +1012,9 @@ Use REST/JSON for the initial implementation.
 
 Recommended service boundaries:
 
-- Frontend to API gateway: REST and WebSockets.
-- Gateway to Go service: REST.
-- Gateway to Python service: REST.
+- Frontend to reverse proxy: REST and Server-Sent Events (SSE).
+- Reverse proxy to Go service: REST.
+- Reverse proxy to Python service: REST and SSE, without response buffering.
 - Python agent to Go service: REST.
 - Go service to Kubernetes: Kubernetes API.
 - Go service to Prometheus/Loki: HTTP APIs.
@@ -1028,9 +1039,9 @@ Base path: `/api/v1`
 | GET | /conversations/{id} | Conversation history |
 | POST | /chat | Send chat message |
 
-Use Server-Sent Events for streaming investigation progress and AI responses initially.
+Use Server-Sent Events for streaming investigation progress and AI responses.
 
-WebSockets may be added later if bidirectional communication becomes necessary.
+Do not use WebSockets in the initial implementation. Adopting them later requires a demonstrated need for bidirectional communication and an ADR.
 
 ## 7.3 Investigation Request
 
@@ -1077,6 +1088,16 @@ Do not stream internal model reasoning. Only expose operational progress and saf
 Use PostgreSQL as the main application database.
 
 Enable pgvector for semantic search.
+
+Each table has exactly one owning service that writes to it. Other services must use the owner's API.
+
+| Owner | Tables |
+|---|---|
+| Go Kubernetes service | `clusters`, `remediation_requests` |
+| Python AI service | `conversations`, `messages`, `investigations`, `investigation_evidence`, `incidents`, `knowledge_documents`, `knowledge_chunks` |
+| Decided by ADR before authentication is implemented (Phase 7) | `users` |
+
+The Go service owns `remediation_requests` so that validation, approval state and execution are enforced outside the AI service. The AI service submits proposals through the Go API and cannot approve them.
 
 Initial database entities:
 
@@ -1459,7 +1480,9 @@ Tasks:
 - Set up Go project.
 - Set up Python project.
 - Set up React application.
-- Configure linting and formatting.
+- Configure linting, formatting and type checking.
+- Configure pre-commit hooks.
+- Configure reverse proxy routing.
 - Configure environment files.
 - Add Dockerfiles.
 - Add initial GitHub Actions workflows.
@@ -1772,14 +1795,16 @@ Initial workflows:
 
 ## Pull Request Workflow
 
-- Go formatting.
-- Go linting.
-- Go unit tests.
-- Python formatting.
-- Python linting.
+- Go formatting (`gofmt`, `goimports`).
+- Go linting (`go vet`, `golangci-lint`).
+- Go unit tests with `-race`.
+- Python formatting (`ruff format`).
+- Python linting (`ruff check`).
+- Python type checking (`mypy --strict`).
 - Python unit tests.
-- TypeScript type checking.
-- Frontend linting.
+- Frontend formatting (Prettier).
+- TypeScript type checking (`tsc --noEmit`).
+- Frontend linting (ESLint).
 - Frontend tests.
 - Docker build validation.
 - Dependency vulnerability scanning.
@@ -1885,15 +1910,16 @@ RAG, enterprise authentication, multiple clusters, autonomous remediation and fu
 
 The repository must include:
 
-- README.md – Project overview and setup.
-- ARCHITECTURE.md – System architecture.
-- CONTRIBUTING.md – Development standards.
-- DEVELOPMENT.md – Local setup instructions.
-- API.md – API documentation.
-- SECURITY.md – Security model.
-- TROUBLESHOOTING.md – Common development issues.
-- ROADMAP.md – Development milestones.
-- ADR documents – Important architectural decisions.
+- `README.md` – Project overview and quick start.
+- `AGENTS.md` – Engineering standards for all contributors and coding agents.
+- `CONTRIBUTING.md` – Contribution process, linking to `AGENTS.md` for standards.
+- `docs/architecture/` – System architecture and data flow.
+- `docs/development/` – Local setup and troubleshooting.
+- `docs/api/` – API usage; OpenAPI remains the source of truth.
+- `docs/security/` – Security model, RBAC and external data sharing.
+- `docs/decisions/NNNN-title.md` – Architecture decision records.
+
+The roadmap is maintained in Section 11 of this plan.
 
 Document important decisions, including:
 
@@ -1901,6 +1927,9 @@ Document important decisions, including:
 - Why Python is responsible for AI orchestration.
 - Why LangGraph is used.
 - Why REST is initially used between services.
+- Why a thin reverse proxy is used instead of an API gateway service.
+- Why SSE is used for streaming.
+- Why each database table has a single owning service.
 - Why Kind is used for local development.
 - Why remediation requires human approval.
 
@@ -1915,6 +1944,8 @@ The following instructions are mandatory for any AI coding agent working on this
 You are acting as a Senior Platform Engineer, Go Engineer, Python AI Engineer and Frontend Engineer responsible for implementing KubePilot.
 
 Treat this document as the primary technical specification.
+
+Follow `AGENTS.md` for engineering standards. This document takes precedence on scope and architecture; report any conflict between the two.
 
 Your responsibility is to produce a working, maintainable application rather than merely generate code examples or architectural descriptions.
 
@@ -1961,12 +1992,13 @@ Verify that the functionality works.
 
 ## 17.4 Git Practices
 
-- Use meaningful commit messages.
+- Use Conventional Commits, for example `feat(k8s): add pod log retrieval`.
 - Keep changes focused.
 - Avoid committing generated files unnecessarily.
 - Never commit secrets.
 - Maintain `.gitignore`.
-- Use feature branches for significant changes.
+- Use short-lived branches such as `feat/pod-discovery`.
+- Never bypass pre-commit hooks.
 - Keep the main branch in a working state.
 
 ## 17.5 Agent Behaviour
@@ -2005,6 +2037,8 @@ The first implementation session must:
 11. Add basic CI workflows.
 12. Create the Kind cluster setup scripts.
 13. Write the initial README and architecture documentation.
+14. Add the pre-commit configuration.
+15. Configure reverse proxy routing.
 
 At the end of Phase 0, provide:
 
@@ -2051,7 +2085,7 @@ TASK 2: Set up Go service
 TASK 3: Set up Python AI service
 TASK 4: Set up React frontend
 TASK 5: Add Docker configurations
-TASK 6: Add environment configuration
+TASK 6: Add environment, pre-commit and reverse proxy configuration
 TASK 7: Add Makefile
 TASK 8: Add GitHub Actions
 TASK 9: Create Kind cluster scripts

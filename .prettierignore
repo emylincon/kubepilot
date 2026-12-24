@@ -1,0 +1,7 @@
+node_modules/
+frontend/dist/
+.venv/
+services/ai-service/.venv/
+services/ai-service/uv.lock
+frontend/package-lock.json
+infrastructure/helm/**/templates/
