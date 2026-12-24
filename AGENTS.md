@@ -371,5 +371,7 @@ Use Makefile targets as the standard interface once they exist: `make lint`, `ma
 - [ ] Format, lint, type, test and build checks pass
 - [ ] Service boundaries and security rules are respected
 - [ ] Contracts, migrations, `.env.example` and docs are updated where relevant
+- [ ] ADR added or updated in `docs/decisions/` if service boundaries, major dependencies, data
+      ownership or security changed
 - [ ] No secrets, dead code, placeholders or untracked TODOs remain
 - [ ] Known limitations are reported
