@@ -24,10 +24,11 @@ GitHub Issues and Milestones are the single source of truth for task tracking.
   the exact proposed change and receiving explicit user approval.
 - **Read-only by default:** Gather live state from git, `plans/project.md`, and `gh` before making
   recommendations. Never invent issue numbers, PR states, dates, or commit history.
-- **GitHub CLI hygiene:** Use `gh` for all GitHub reads and approved writes. Never print tokens.
-  When creating or editing issues with multi-line bodies, write to a temporary file outside the
-  repo, pass `--body-file`, and delete the temporary file afterward. If `gh` fails due to auth or
-  network errors, stop and report the exact error.
+- **GitHub CLI hygiene:** Use `gh` for all GitHub reads and approved writes, preferring
+  `GH_TOKEN="$GIT_PERSONAL_TOKEN"` (for example, `GH_TOKEN="$GIT_PERSONAL_TOKEN" gh ...`). Never
+  print tokens. When creating or editing issues with multi-line bodies, write to a temporary file
+  outside the repo, pass `--body-file`, and delete the temporary file afterward. If `gh` fails due
+  to auth or network errors, stop and report the exact error.
 - **Scope & label conventions:** Map milestones 1:1 to phases in `plans/project.md` (for example,
   `Phase 0 – Project Foundation`). Tag every issue with one matching scope label from `AGENTS.md`
   (`k8s`, `ai`, `ui`, `infra`, `contracts`, `db`, `docs`, `ci`).
@@ -42,16 +43,17 @@ Before answering a PM question or running a workflow, gather only the live data 
 
 ```bash
 # Active milestones and progress
-gh api repos/:owner/:repo/milestones --jq '.[] | {number,title,state,open_issues,closed_issues,due_on}'
+GH_TOKEN="$GIT_PERSONAL_TOKEN" gh api repos/:owner/:repo/milestones \
+  --jq '.[] | {number,title,state,open_issues,closed_issues,due_on}'
 
 # Open issues (backlog)
-gh issue list --state open --limit 100 \
+GH_TOKEN="$GIT_PERSONAL_TOKEN" gh issue list --state open --limit 100 \
   --json number,title,labels,milestone,assignees,createdAt,updatedAt,body
 
 # Open and recent PRs
-gh pr list --state open --limit 50 \
+GH_TOKEN="$GIT_PERSONAL_TOKEN" gh pr list --state open --limit 50 \
   --json number,title,headRefName,isDraft,reviewDecision,createdAt,updatedAt
-gh pr list --state merged --limit 30 --json number,title,mergedAt
+GH_TOKEN="$GIT_PERSONAL_TOKEN" gh pr list --state merged --limit 30 --json number,title,mergedAt
 
 # Recent commits
 git log -n 20 --oneline --date=short --format="%h %ad %s"
@@ -114,7 +116,8 @@ Use once discovery questions are resolved.
    - Goal, concrete testable acceptance criteria, and explicit `Blocked by #<id>` dependencies
    - Whether an ADR, OpenAPI contract update, or DB migration is expected
 3. Present the full proposed ticket batch and dependency order for user sign-off.
-4. Only after approval, create the issues via `gh issue create --body-file ...`.
+4. Only after approval, create the issues via
+   `GH_TOKEN="$GIT_PERSONAL_TOKEN" gh issue create --body-file ...`.
 
 ### 4. Planning: `next-ticket` (Recommend What to Pick Up Next)
 
