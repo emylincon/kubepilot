@@ -1,0 +1,180 @@
+openapi: 3.0.3
+info:
+  title: KubePilot Kubernetes Service API
+  description: Kubernetes, Prometheus and Loki access for KubePilot.
+  version: 0.1.0
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+servers:
+  - url: /api/v1
+tags:
+  - name: health
+    description: Process liveness and traffic readiness.
+paths:
+  /health:
+    get:
+      tags: [health]
+      operationId: getHealth
+      summary: Report whether the process is alive
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+      responses:
+        '200':
+          description: The process is alive.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /ready:
+    get:
+      tags: [health]
+      operationId: getReadiness
+      summary: Report whether the service can accept traffic
+      description: Returns 503 during startup and while the service drains traffic before shutdown.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+      responses:
+        '200':
+          description: The service can accept traffic.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: The service cannot accept traffic.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: service_unavailable
+                  message: Service is not ready to accept traffic.
+                  request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+components:
+  parameters:
+    RequestID:
+      name: X-Request-ID
+      in: header
+      required: false
+      description: >-
+        Correlation identifier. A missing or invalid value is replaced with a generated UUID; it
+        does not cause an error.
+      schema:
+        $ref: '#/components/schemas/RequestID'
+  headers:
+    RequestID:
+      description: Correlation identifier used for this request.
+      schema:
+        $ref: '#/components/schemas/RequestID'
+  responses:
+    MethodNotAllowed:
+      description: The path exists but does not support the request method.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+        Allow:
+          description: Comma-separated list of supported methods.
+          schema:
+            type: string
+          example: GET, HEAD
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: method_not_allowed
+              message: The request method is not allowed for this resource.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    InternalError:
+      description: An unexpected error occurred.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: internal_error
+              message: An internal error occurred.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+  schemas:
+    RequestID:
+      type: string
+      pattern: '^[A-Za-z0-9._-]{1,128}$'
+      example: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    HealthResponse:
+      type: object
+      required: [status, service, cluster_id, timestamp]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+          example: kubernetes-service
+        cluster_id:
+          type: string
+          example: local
+        timestamp:
+          type: string
+          format: date-time
+          description: Current server time in UTC.
+    ReadinessResponse:
+      type: object
+      required: [status, service, cluster_id, timestamp]
+      properties:
+        status:
+          type: string
+          enum: [ready]
+        service:
+          type: string
+          example: kubernetes-service
+        cluster_id:
+          type: string
+          example: local
+        timestamp:
+          type: string
+          format: date-time
+          description: Current server time in UTC.
+    ErrorResponse:
+      description: Error format shared by every endpoint, including 404 responses for unknown paths.
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: Stable machine-readable error code.
+              example: not_found
+            message:
+              type: string
+              description: Message that is safe to display to users.
+            request_id:
+              $ref: '#/components/schemas/RequestID'

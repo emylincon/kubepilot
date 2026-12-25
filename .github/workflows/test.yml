@@ -1,0 +1,98 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    name: Go (kubernetes-service)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        if: hashFiles('services/kubernetes-service/go.mod') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: services/kubernetes-service/go.mod
+          cache: false
+
+      - name: Run Go tests and build
+        if: hashFiles('services/kubernetes-service/go.mod') != ''
+        working-directory: services/kubernetes-service
+        run: |
+          go test -race -v -cover ./...
+          go build ./cmd/server
+
+  python:
+    name: Python (ai-service)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: hashFiles('services/ai-service/pyproject.toml') != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Set up uv
+        if: hashFiles('services/ai-service/pyproject.toml') != ''
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies and run pytest
+        if: hashFiles('services/ai-service/pyproject.toml') != ''
+        working-directory: services/ai-service
+        run: |
+          uv sync --frozen --all-groups
+          uv run pytest
+
+  frontend:
+    name: Frontend (React)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        if: hashFiles('frontend/package-lock.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies, test and build
+        if: hashFiles('frontend/package-lock.json') != ''
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  contracts:
+    name: Contracts (OpenAPI)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        if: hashFiles('contracts/openapi/*.yaml') != ''
+        uses: astral-sh/setup-uv@v5
+
+      - name: Validate OpenAPI specifications
+        if: hashFiles('contracts/openapi/*.yaml') != ''
+        run: uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml
