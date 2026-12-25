@@ -22,4 +22,4 @@ dev-k8s: ## Run the Go Kubernetes service locally
 	$(MAKE) -C $(K8S_SERVICE_DIR) run
 
 contracts-validate: ## Validate OpenAPI specifications
-	uvx openapi-spec-validator contracts/openapi/*.yaml
+	uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml

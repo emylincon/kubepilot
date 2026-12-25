@@ -6,7 +6,7 @@ health endpoints only and does not connect to a cluster yet.
 
 ## Prerequisites
 
-- Go 1.24 or later
+- Go 1.26 or later
 - [`uv`](https://docs.astral.sh/uv/), only to validate the OpenAPI specification
 
 ## Run locally
@@ -99,7 +99,7 @@ go build -o /dev/null ./cmd/server
 Validate the OpenAPI specification from the repository root:
 
 ```bash
-uvx openapi-spec-validator contracts/openapi/*.yaml
+uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml
 ```
 
 The `test` workflow in `.github/workflows/test.yml` runs the Go tests, the build and the OpenAPI

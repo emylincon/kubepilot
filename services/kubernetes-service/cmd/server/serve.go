@@ -21,6 +21,8 @@ type shutdownPolicy struct {
 	drainDelay time.Duration
 	// timeout bounds how long in-flight requests may take once the listener is closed.
 	timeout time.Duration
+	// waitDrain overrides time.After in tests; nil uses time.After.
+	waitDrain func(time.Duration) <-chan time.Time
 }
 
 // serve handles requests on listener until ctx is cancelled, then shuts down gracefully.
@@ -52,10 +54,15 @@ func serve(
 	readiness.SetReady(false)
 	logger.Info("shutdown requested, draining traffic", slog.Int64("drain_delay_ms", policy.drainDelay.Milliseconds()))
 
+	waitDrain := policy.waitDrain
+	if waitDrain == nil {
+		waitDrain = time.After
+	}
+
 	select {
 	case err := <-serveErrCh:
 		return fmt.Errorf("serve HTTP: %w", err)
-	case <-time.After(policy.drainDelay):
+	case <-waitDrain(policy.drainDelay):
 	}
 
 	// ctx is already cancelled, so the shutdown deadline needs a fresh context.

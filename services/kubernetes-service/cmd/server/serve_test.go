@@ -167,7 +167,12 @@ func TestServeClosesConnectionsWhenShutdownTimesOut(t *testing.T) {
 func TestServeReportsNotReadyDuringDrainDelay(t *testing.T) {
 	t.Parallel()
 
-	policy := shutdownPolicy{drainDelay: time.Second, timeout: testTimeout}
+	drainDone := make(chan time.Time)
+	policy := shutdownPolicy{
+		drainDelay: time.Second,
+		timeout:    testTimeout,
+		waitDrain:  func(time.Duration) <-chan time.Time { return drainDone },
+	}
 	running := startServer(t, policy, func(readiness api.ReadinessChecker) http.Handler {
 		return api.NewRouter(slog.New(slog.DiscardHandler), "test", readiness)
 	})
@@ -182,6 +187,7 @@ func TestServeReportsNotReadyDuringDrainDelay(t *testing.T) {
 	if got := get(running.url + "/api/v1/ready"); got.status != http.StatusServiceUnavailable {
 		t.Errorf("expected 503 during drain delay, got %+v", got)
 	}
+	close(drainDone)
 	if err := await(t, running.result, "serve to return"); err != nil {
 		t.Errorf("expected graceful shutdown, got %v", err)
 	}

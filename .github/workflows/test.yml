@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: test-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   go:
@@ -25,7 +25,7 @@ jobs:
         if: hashFiles('services/kubernetes-service/go.mod') != ''
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version-file: services/kubernetes-service/go.mod
           cache: false
 
       - name: Run Go tests and build
@@ -95,4 +95,4 @@ jobs:
 
       - name: Validate OpenAPI specifications
         if: hashFiles('contracts/openapi/*.yaml') != ''
-        run: uvx openapi-spec-validator contracts/openapi/*.yaml
+        run: uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml
