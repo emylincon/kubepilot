@@ -8,7 +8,7 @@ are workflow helpers that reference it, so keep them in sync when the rules chan
 
 - `.cursor/agents/`: subagent definitions (`branch-commit-pr`, `code-reviewer`, `docs-architect`,
   `tdd-test-writer`)
-- `.cursor/skills/`: the `tackle-ticket` skill
+- `.cursor/skills/`: the `project-manager` and `tackle-ticket` skills
 - `.cursor/hooks.json` and `.cursor/hooks/enforce-gh-token.py`: the `gh` token hook described below
 - `.cursor/hooks/test_enforce_gh_token.py`: tests for that hook
 

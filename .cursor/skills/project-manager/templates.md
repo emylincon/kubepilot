@@ -25,7 +25,7 @@ Use these templates to keep discovery artifacts, GitHub issues, and reports cons
 ```markdown
 # <Feature Title>
 
-- **Target Phase / Milestone:** <e.g., Phase 1 – Core Kubernetes Service>
+- **Target Phase / Milestone:** <e.g., Phase 1 – Kubernetes Integration>
 - **Status:** Draft | Approved
 - **Related Issues:** <#id>
 
@@ -99,6 +99,10 @@ Use these templates to keep discovery artifacts, GitHub issues, and reports cons
 
 <Recommended fix or workaround.>
 
+## Dependencies
+
+- **Blocked by:** <#id or None>
+
 ## Acceptance Criteria
 
 - [ ] <Regression test reproduces the limitation and passes with the fix>
@@ -120,6 +124,7 @@ Use these templates to keep discovery artifacts, GitHub issues, and reports cons
 
 - **Recommended Milestone:** <Phase N – Name>
 - **Architecture Fit:** <Confirms alignment with AGENTS.md service boundaries>
+- **Blocked by:** <#id or None>
 
 ## Acceptance Criteria
 
@@ -135,7 +140,7 @@ Use these templates to keep discovery artifacts, GitHub issues, and reports cons
 
 - **Milestone:** <Phase N> | **Scope:** `<label>`
 - **Why now:** <Unblocks #X, #Y / resolves critical path / establishes contract>
-- **Dependencies:** All satisfied
+- **Dependencies:** <All satisfied, with #ids> (<recorded | inferred>)
 - **Next step:** Run `/tackle-ticket <id>` to start implementation.
 
 ### Runner-Ups
@@ -200,4 +205,47 @@ Use these templates to keep discovery artifacts, GitHub issues, and reports cons
 - **Key Wins:** <1–2 highlights>
 - **Top Risk:** <Single biggest slip risk and mitigation>
 - **Decision Needed:** <Explicit sign-off needed from user, or "None">
+```
+
+## 8. Dependency Map (`prioritize`, `groom`)
+
+Use solid arrows for recorded dependencies and dotted arrows for inferred ones.
+
+````markdown
+## Dependency Map: <Phase N – Name>
+
+```mermaid
+flowchart LR
+  A["#<id> <Title>"] --> B["#<id> <Title>"]
+  A -.->|inferred| C["#<id> <Title>"]
+```
+
+- **Critical path:** #<id> -> #<id> -> #<id>
+- **Parallel tracks:** <Issues that can proceed independently>
+- **Proposed order:** #<id>, #<id>, #<id>
+- **Dependencies to record:** <Inferred links to add as `Blocked by`, or "None">
+````
+
+## 9. Risk & Hygiene Audit (`risks`, `hygiene`, `variance`)
+
+```markdown
+## Risk & Hygiene Audit: <Phase N – Name> (<YYYY-MM-DD>)
+
+### Plan vs. Actuals
+
+| Planned deliverable | Actual state | Variance | Evidence    |
+| ------------------- | ------------ | -------- | ----------- |
+| <Deliverable>       | <State>      | <Gap>    | <#id or PR> |
+
+### Risks & Bottlenecks
+
+- **<Risk>** (High | Medium | Low): <Impact and evidence> — _Mitigation:_ <Action>
+
+### Hygiene Gaps
+
+- #<id>: <Stale, missing label/milestone, vague criteria, or duplicate>
+
+### Proposed Changes (Need Approval)
+
+1. <Exact change to an issue, milestone, or plan>
 ```
