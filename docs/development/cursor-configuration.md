@@ -32,17 +32,17 @@ other change.
 
 ## GitHub CLI authentication
 
-No single token variable is mandated. Authenticate `gh` either way:
+Prefer authenticating `gh` using the `GIT_PERSONAL_TOKEN` environment variable when it is set
+(especially on machines where the default `gh` account belongs to a different GitHub organization):
 
 ```bash
-gh auth login
-# or, sourcing the token from an environment variable of your choosing:
 GH_TOKEN="$GIT_PERSONAL_TOKEN" gh pr list
+# fallback if GIT_PERSONAL_TOKEN is not set:
+gh auth login
 ```
 
-Never print, log or commit the token value. The variable name above is an example from the
-repository owner's machine, not a requirement for other contributors; exporting `GH_TOKEN` in your
-shell profile works too.
+Never print, log or commit the token value. Exporting `GH_TOKEN` in your shell profile or sourcing
+another token variable also works if `GIT_PERSONAL_TOKEN` is not used on your machine.
 
 The hook in `.cursor/hooks/enforce-gh-token.py` allows both forms above. It is a best-effort
 guardrail, not a security boundary: it blocks command strings that assign a token variable
