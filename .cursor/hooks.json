@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": ".cursor/hooks/enforce-gh-token.py",
+        "matcher": "(^|[\\s;&|]|\\$\\()([A-Za-z_][A-Za-z0-9_]*=\\S+\\s+|env\\s+([A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*|sudo\\s+)?(?:/?[A-Za-z0-9_.\\-]+/)*gh(\\s|$)|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
+        "failClosed": false,
+        "timeout": 10
+      }
+    ]
+  }
+}
