@@ -102,8 +102,9 @@ Validate the OpenAPI specifications from the repository root:
 make contracts-validate
 ```
 
-From the repository root, `make lint` and `make test` run the checks for both services. They also
-need the [Kubernetes service](kubernetes-service.md) toolchain and `golangci-lint`.
+From the repository root, `make lint` and `make test` run the checks for every component. They also
+need the [Kubernetes service](kubernetes-service.md) toolchain, `golangci-lint` and the installed
+[frontend](frontend.md) dependencies.
 
 The `test` workflow in `.github/workflows/test.yml` runs `pytest` and the OpenAPI validation on pull
 requests and on pushes to `main`. Ruff and mypy run in the separate `pre-commit` workflow.

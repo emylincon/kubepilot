@@ -37,6 +37,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
+# Frontend (Node / Vite)
+node_modules/
+frontend/dist/
+
 # Editor/IDE
 # .idea/
 # .vscode/
