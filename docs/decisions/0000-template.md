@@ -1,8 +1,8 @@
 # NNNN: Short Descriptive Title
 
-- **Status:** Proposed | Accepted | Deprecated | Superseded by [NNNN](NNNN-title.md)
+- **Status:** Proposed | Accepted | Deprecated | Superseded by `[NNNN](NNNN-title.md)`
 - **Date:** YYYY-MM-DD
-- **Issue / PR:** [#ID](https://github.com/emylincon/kubepilot/issues/ID)
+- **Issue / PR:** `[#ID](https://github.com/emylincon/kubepilot/issues/ID)`
 
 ## Context
 

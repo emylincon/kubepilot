@@ -1,10 +1,11 @@
+<!-- No top-level heading: GitHub renders this template beneath the PR title. -->
 <!-- markdownlint-disable MD041 -->
 
 ## Summary
 
 <!-- Briefly describe what changed and why. -->
 
-Closes #
+<!-- Replace this comment with the linked issue, for example: Closes #<id> -->
 
 ## Verification
 

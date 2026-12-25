@@ -15,7 +15,7 @@ Add or update an ADR whenever a change affects:
 
 1. Copy [`0000-template.md`](0000-template.md) to `NNNN-short-title.md` using the next sequential
    number.
-2. Fill in `Context`, `Decision`, `Alternatives Considered`, and `Consequences`.
+2. Fill in every section, and remove the backticks around the template's placeholder links.
 3. Add the new ADR to the index table below in the same pull request.
 
 ## Index
