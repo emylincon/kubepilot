@@ -1,0 +1,1 @@
+"""KubePilot AI service package."""

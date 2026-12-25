@@ -96,12 +96,13 @@ go vet ./...
 go build -o /dev/null ./cmd/server
 ```
 
-Validate the OpenAPI specification from the repository root:
+Validate the OpenAPI specifications from the repository root:
 
 ```bash
 uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml
 ```
 
 The `test` workflow in `.github/workflows/test.yml` runs the Go tests, the build and the OpenAPI
-validation on pull requests and on pushes to `main`. Its Python and frontend jobs skip their steps
-until those projects exist. Formatting and lint checks run in the separate `pre-commit` workflow.
+validation on pull requests and on pushes to `main`. It also tests the [AI service](ai-service.md);
+its frontend job skips its steps until that project exists. Formatting and lint checks run in the
+separate `pre-commit` workflow.
