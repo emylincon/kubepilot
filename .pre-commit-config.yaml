@@ -96,3 +96,10 @@ repos:
         language: system
         files: ^frontend/.*\.(ts|tsx)$
         pass_filenames: false
+
+      - id: cursor-hooks-tests
+        name: cursor hooks tests
+        entry: python3 -m unittest discover -s .cursor/hooks -p "test_*.py"
+        language: system
+        files: ^\.cursor/hooks/.*\.py$|^\.cursor/hooks\.json$
+        pass_filenames: false

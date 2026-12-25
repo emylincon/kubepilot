@@ -32,3 +32,25 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Shared Cursor configuration is tracked in this repo (see
+# docs/development/cursor-configuration.md). Re-include only the shared
+# entries against global excludes that ignore `.cursor/` wholesale (for
+# example a global ~/.gitignore). New top-level entries under `.cursor/`
+# stay ignored until they are explicitly re-included here, and the
+# local-only guards below always win inside the re-included directories.
+!.cursor/
+.cursor/*
+!.cursor/agents/
+!.cursor/hooks/
+!.cursor/skills/
+!.cursor/hooks.json
+.cursor/**/.env*
+.cursor/**/__pycache__/
+.cursor/**/*.pyc
+.cursor/**/*.local.*
+.cursor/**/local/
+.cursor/**/mcp.json
+.cursor/**/*kubeconfig*
+.cursor/**/*.log
+.cursor/**/.DS_Store
