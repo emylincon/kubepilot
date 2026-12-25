@@ -1,13 +1,12 @@
-// Package middleware provides HTTP middleware for request correlation and structured logging.
+// Package middleware provides HTTP middleware for request correlation, logging and panic recovery.
 package middleware
 
 import (
 	"context"
 	"crypto/rand"
 	"fmt"
-	"log/slog"
 	"net/http"
-	"strings"
+	"regexp"
 	"time"
 )
 
@@ -18,11 +17,16 @@ type contextKey string
 
 const requestIDContextKey contextKey = "request_id"
 
+// validRequestID bounds caller-supplied identifiers because they are echoed in responses and logs.
+var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
 // RequestID ensures every request has a request identifier in its context and response headers.
+// A caller-supplied identifier is replaced with a generated UUID unless it is 1 to 128 ASCII
+// letters, digits, dots, underscores or hyphens.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestID := strings.TrimSpace(r.Header.Get(RequestIDHeader))
-		if requestID == "" {
+		requestID := r.Header.Get(RequestIDHeader)
+		if !validRequestID.MatchString(requestID) {
 			requestID = generateRequestID()
 		}
 
@@ -39,41 +43,6 @@ func RequestIDFromContext(ctx context.Context) string {
 		return ""
 	}
 	return value
-}
-
-// Logging records structured HTTP request logs with status code, duration and request ID.
-func Logging(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			recorder := &statusRecorder{
-				ResponseWriter: w,
-				statusCode:     http.StatusOK,
-			}
-
-			next.ServeHTTP(recorder, r)
-
-			logger.InfoContext(
-				r.Context(),
-				"http request completed",
-				slog.String("request_id", RequestIDFromContext(r.Context())),
-				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
-				slog.Int("status", recorder.statusCode),
-				slog.Int64("duration_ms", time.Since(start).Milliseconds()),
-			)
-		})
-	}
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	statusCode int
-}
-
-func (s *statusRecorder) WriteHeader(code int) {
-	s.statusCode = code
-	s.ResponseWriter.WriteHeader(code)
 }
 
 func generateRequestID() string {

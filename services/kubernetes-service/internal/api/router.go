@@ -7,13 +7,62 @@ import (
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/middleware"
 )
 
+const (
+	healthPath = "/api/v1/health"
+	readyPath  = "/api/v1/ready"
+)
+
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
 func NewRouter(logger *slog.Logger, clusterID string, readiness ReadinessChecker) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
 
-	mux.HandleFunc("GET /api/v1/health", healthHandler.Health)
-	mux.HandleFunc("GET /api/v1/ready", healthHandler.Ready)
+	mux.HandleFunc("GET "+healthPath, healthHandler.Health)
+	mux.HandleFunc("GET "+readyPath, healthHandler.Ready)
 
-	return middleware.RequestID(middleware.Logging(logger)(mux))
+	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, logger, http.StatusInternalServerError, "internal_error", "An internal error occurred.")
+	})
+	logging := middleware.Logging(logger, healthPath, readyPath)
+
+	return middleware.RequestID(logging(recovery(withJSONRoutingErrors(logger, mux))))
 }
+
+// withJSONRoutingErrors replaces the plain-text 404 and 405 responses of mux with the API error
+// format. Responses from matched routes are not affected.
+func withJSONRoutingErrors(logger *slog.Logger, mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallback, pattern := mux.Handler(r)
+		if pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+
+		// ServeMux decides between 404 and 405 inside its fallback handler, so run that handler
+		// against a probe to learn the status and the Allow header.
+		probe := &routingProbe{header: make(http.Header)}
+		fallback.ServeHTTP(probe, r)
+
+		switch probe.statusCode {
+		case http.StatusNotFound:
+			writeError(w, r, logger, http.StatusNotFound, "not_found", "The requested resource was not found.")
+		case http.StatusMethodNotAllowed:
+			w.Header().Set("Allow", probe.header.Get("Allow"))
+			writeError(w, r, logger, http.StatusMethodNotAllowed, "method_not_allowed", "The request method is not allowed for this resource.")
+		default:
+			mux.ServeHTTP(w, r)
+		}
+	})
+}
+
+// routingProbe is an http.ResponseWriter that keeps the status and headers and discards the body.
+type routingProbe struct {
+	header     http.Header
+	statusCode int
+}
+
+func (p *routingProbe) Header() http.Header { return p.header }
+
+func (p *routingProbe) WriteHeader(code int) { p.statusCode = code }
+
+func (p *routingProbe) Write(body []byte) (int, error) { return len(body), nil }

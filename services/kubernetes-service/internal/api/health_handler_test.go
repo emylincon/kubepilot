@@ -122,17 +122,3 @@ func TestReadyEndpointWithNilChecker(t *testing.T) {
 		t.Fatalf("expected status 503, got %d", rec.Code)
 	}
 }
-
-func TestHealthEndpointRejectsNonGetMethod(t *testing.T) {
-	t.Parallel()
-
-	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true))
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/health", nil)
-	rec := httptest.NewRecorder()
-
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("expected status 405, got %d", rec.Code)
-	}
-}

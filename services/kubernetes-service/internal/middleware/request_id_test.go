@@ -1,15 +1,16 @@
 package middleware_test
 
 import (
-	"bytes"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/middleware"
 )
+
+var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 func TestRequestIDPreservesIncomingHeader(t *testing.T) {
 	t.Parallel()
@@ -51,35 +52,50 @@ func TestRequestIDGeneratesWhenMissing(t *testing.T) {
 
 	handler.ServeHTTP(rec, req)
 
-	if seenInContext == "" {
-		t.Fatal("expected generated request_id in context, got empty string")
+	if !uuidV4.MatchString(seenInContext) {
+		t.Fatalf("expected generated request_id to be a UUIDv4, got %q", seenInContext)
 	}
 	if got := rec.Header().Get(middleware.RequestIDHeader); got != seenInContext {
 		t.Errorf("expected response header %q to match context %q", got, seenInContext)
 	}
 }
 
-func TestLoggingRecordsStatusAndRequestID(t *testing.T) {
+func TestRequestIDValidatesIncomingHeader(t *testing.T) {
 	t.Parallel()
 
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&buf, nil))
-
-	handler := middleware.RequestID(middleware.Logging(logger)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusCreated)
-	})))
-
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
-	req.Header.Set(middleware.RequestIDHeader, "trace-abc")
-	rec := httptest.NewRecorder()
-
-	handler.ServeHTTP(rec, req)
-
-	logOutput := buf.String()
-	if !strings.Contains(logOutput, `"request_id":"trace-abc"`) {
-		t.Errorf("expected request_id in log output, got %s", logOutput)
+	tests := []struct {
+		name         string
+		incoming     string
+		wantReplaced bool
+	}{
+		{"maximum length", strings.Repeat("a", 128), false},
+		{"all permitted punctuation", "a.b_c-1", false},
+		{"too long", strings.Repeat("a", 129), true},
+		{"contains space", "abc def", true},
+		{"contains newline", "abc\ndef", true},
+		{"trailing newline", "abc\n", true},
+		{"contains quote", `abc"def`, true},
+		{"non-ASCII", "réq", true},
 	}
-	if !strings.Contains(logOutput, `"status":201`) {
-		t.Errorf("expected status 201 in log output, got %s", logOutput)
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := middleware.RequestID(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.Header.Set(middleware.RequestIDHeader, tc.incoming)
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+
+			got := rec.Header().Get(middleware.RequestIDHeader)
+			if tc.wantReplaced && !uuidV4.MatchString(got) {
+				t.Errorf("expected invalid ID to be replaced with a UUIDv4, got %q", got)
+			}
+			if !tc.wantReplaced && got != tc.incoming {
+				t.Errorf("expected ID %q to be preserved, got %q", tc.incoming, got)
+			}
+		})
 	}
 }

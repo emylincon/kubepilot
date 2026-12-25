@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -22,106 +21,74 @@ const (
 	defaultClusterID                = "local"
 	defaultReadHeaderTimeoutSeconds = 5
 	defaultReadTimeoutSeconds       = 15
-	defaultWriteTimeoutSeconds      = 30
+	defaultWriteTimeoutSeconds      = 20
 	defaultIdleTimeoutSeconds       = 60
-	defaultShutdownTimeoutSeconds   = 10
+
+	// The default drain delay and shutdown timeout total 25 seconds, which fits inside the
+	// default Kubernetes terminationGracePeriodSeconds of 30.
+	defaultShutdownDrainDelaySeconds = 5
+	defaultShutdownTimeoutSeconds    = 20
 
 	minPort = 1
 	maxPort = 65535
+
+	// maxTimeoutSeconds also keeps conversions to time.Duration from overflowing.
+	maxTimeoutSeconds = 3600
 )
 
 // Config holds the validated startup configuration for the Kubernetes service.
 type Config struct {
-	Host                     string
-	Port                     int
-	LogLevel                 slog.Level
-	ClusterID                string
-	ReadHeaderTimeoutSeconds int
-	ReadTimeoutSeconds       int
-	WriteTimeoutSeconds      int
-	IdleTimeoutSeconds       int
-	ShutdownTimeoutSeconds   int
+	Host                      string
+	Port                      int
+	LogLevel                  slog.Level
+	ClusterID                 string
+	ReadHeaderTimeoutSeconds  int
+	ReadTimeoutSeconds        int
+	WriteTimeoutSeconds       int
+	IdleTimeoutSeconds        int
+	ShutdownDrainDelaySeconds int
+	ShutdownTimeoutSeconds    int
 }
 
 // LookupFunc resolves an environment variable by name.
 type LookupFunc func(key string) (string, bool)
 
-// LoadFromEnv reads and validates configuration from process environment variables.
-func LoadFromEnv() (Config, error) {
-	return Load(os.LookupEnv)
-}
-
 // Load reads and validates configuration using the provided lookup function.
+// Surrounding whitespace is trimmed. Unset variables use their defaults, while variables that are
+// set but blank are rejected. All validation failures are reported in one error.
 func Load(lookup LookupFunc) (Config, error) {
 	if lookup == nil {
 		return Config{}, errors.New("config lookup function is required")
 	}
 
-	var errs []error
-
-	host := getString(lookup, "K8S_SERVICE_HOST", defaultHost)
-	if strings.TrimSpace(host) == "" {
-		errs = append(errs, errors.New("K8S_SERVICE_HOST must not be empty"))
+	env := &envReader{lookup: lookup}
+	cfg := Config{
+		Host:                      env.text("K8S_SERVICE_HOST", defaultHost),
+		Port:                      env.integer("K8S_SERVICE_PORT", defaultPort, minPort, maxPort),
+		LogLevel:                  env.logLevel("LOG_LEVEL", defaultLogLevel),
+		ClusterID:                 env.text("CLUSTER_ID", defaultClusterID),
+		ReadHeaderTimeoutSeconds:  env.integer("HTTP_READ_HEADER_TIMEOUT_SECONDS", defaultReadHeaderTimeoutSeconds, 1, maxTimeoutSeconds),
+		ReadTimeoutSeconds:        env.integer("HTTP_READ_TIMEOUT_SECONDS", defaultReadTimeoutSeconds, 1, maxTimeoutSeconds),
+		WriteTimeoutSeconds:       env.integer("HTTP_WRITE_TIMEOUT_SECONDS", defaultWriteTimeoutSeconds, 1, maxTimeoutSeconds),
+		IdleTimeoutSeconds:        env.integer("HTTP_IDLE_TIMEOUT_SECONDS", defaultIdleTimeoutSeconds, 1, maxTimeoutSeconds),
+		ShutdownDrainDelaySeconds: env.integer("HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS", defaultShutdownDrainDelaySeconds, 0, maxTimeoutSeconds),
+		ShutdownTimeoutSeconds:    env.integer("HTTP_SHUTDOWN_TIMEOUT_SECONDS", defaultShutdownTimeoutSeconds, 1, maxTimeoutSeconds),
 	}
 
-	port, err := getInt(lookup, "K8S_SERVICE_PORT", defaultPort)
-	if err != nil {
-		errs = append(errs, err)
-	} else if port < minPort || port > maxPort {
-		errs = append(errs, fmt.Errorf("K8S_SERVICE_PORT must be between %d and %d, got %d", minPort, maxPort, port))
+	// Relationships are only meaningful once every individual value is valid.
+	if len(env.errs) == 0 {
+		if cfg.ReadHeaderTimeoutSeconds > cfg.ReadTimeoutSeconds {
+			env.errs = append(env.errs, errors.New("HTTP_READ_HEADER_TIMEOUT_SECONDS must not exceed HTTP_READ_TIMEOUT_SECONDS"))
+		}
+		if cfg.ShutdownTimeoutSeconds < cfg.WriteTimeoutSeconds {
+			env.errs = append(env.errs, errors.New("HTTP_SHUTDOWN_TIMEOUT_SECONDS must not be less than HTTP_WRITE_TIMEOUT_SECONDS"))
+		}
 	}
 
-	logLevelRaw := getString(lookup, "LOG_LEVEL", defaultLogLevel)
-	logLevel, err := parseLogLevel(logLevelRaw)
-	if err != nil {
-		errs = append(errs, err)
+	if len(env.errs) > 0 {
+		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(env.errs...))
 	}
-
-	clusterID := getString(lookup, "CLUSTER_ID", defaultClusterID)
-	if strings.TrimSpace(clusterID) == "" {
-		errs = append(errs, errors.New("CLUSTER_ID must not be empty"))
-	}
-
-	readHeaderTimeout, err := getPositiveInt(lookup, "HTTP_READ_HEADER_TIMEOUT_SECONDS", defaultReadHeaderTimeoutSeconds)
-	if err != nil {
-		errs = append(errs, err)
-	}
-
-	readTimeout, err := getPositiveInt(lookup, "HTTP_READ_TIMEOUT_SECONDS", defaultReadTimeoutSeconds)
-	if err != nil {
-		errs = append(errs, err)
-	}
-
-	writeTimeout, err := getPositiveInt(lookup, "HTTP_WRITE_TIMEOUT_SECONDS", defaultWriteTimeoutSeconds)
-	if err != nil {
-		errs = append(errs, err)
-	}
-
-	idleTimeout, err := getPositiveInt(lookup, "HTTP_IDLE_TIMEOUT_SECONDS", defaultIdleTimeoutSeconds)
-	if err != nil {
-		errs = append(errs, err)
-	}
-
-	shutdownTimeout, err := getPositiveInt(lookup, "HTTP_SHUTDOWN_TIMEOUT_SECONDS", defaultShutdownTimeoutSeconds)
-	if err != nil {
-		errs = append(errs, err)
-	}
-
-	if len(errs) > 0 {
-		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
-	}
-
-	return Config{
-		Host:                     host,
-		Port:                     port,
-		LogLevel:                 logLevel,
-		ClusterID:                clusterID,
-		ReadHeaderTimeoutSeconds: readHeaderTimeout,
-		ReadTimeoutSeconds:       readTimeout,
-		WriteTimeoutSeconds:      writeTimeout,
-		IdleTimeoutSeconds:       idleTimeout,
-		ShutdownTimeoutSeconds:   shutdownTimeout,
-	}, nil
+	return cfg, nil
 }
 
 // Address returns the host:port listen address for the HTTP server.
@@ -149,53 +116,66 @@ func (c Config) IdleTimeout() time.Duration {
 	return time.Duration(c.IdleTimeoutSeconds) * time.Second
 }
 
-// ShutdownTimeout returns the configured graceful shutdown timeout.
+// ShutdownDrainDelay returns how long to keep serving after readiness is withdrawn, so that load
+// balancers can stop routing traffic before the listener closes.
+func (c Config) ShutdownDrainDelay() time.Duration {
+	return time.Duration(c.ShutdownDrainDelaySeconds) * time.Second
+}
+
+// ShutdownTimeout returns how long in-flight requests may take to finish once the listener closes.
 func (c Config) ShutdownTimeout() time.Duration {
 	return time.Duration(c.ShutdownTimeoutSeconds) * time.Second
 }
 
-func getString(lookup LookupFunc, key, fallback string) string {
-	value, ok := lookup(key)
+// envReader reads typed variables and accumulates errors so they can be reported together.
+type envReader struct {
+	lookup LookupFunc
+	errs   []error
+}
+
+func (e *envReader) text(key, fallback string) string {
+	value, ok := e.lookup(key)
 	if !ok {
 		return fallback
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		e.errs = append(e.errs, fmt.Errorf("%s must not be empty", key))
 	}
 	return value
 }
 
-func getInt(lookup LookupFunc, key string, fallback int) (int, error) {
-	value, ok := lookup(key)
-	if !ok || strings.TrimSpace(value) == "" {
-		return fallback, nil
+func (e *envReader) integer(key string, fallback, minimum, maximum int) int {
+	raw := e.text(key, strconv.Itoa(fallback))
+	if raw == "" {
+		return 0
 	}
-	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	parsed, err := strconv.Atoi(raw)
 	if err != nil {
-		return 0, fmt.Errorf("%s must be an integer: %w", key, err)
+		e.errs = append(e.errs, fmt.Errorf("%s must be an integer: %w", key, err))
+		return 0
 	}
-	return parsed, nil
+	if parsed < minimum || parsed > maximum {
+		e.errs = append(e.errs, fmt.Errorf("%s must be between %d and %d, got %d", key, minimum, maximum, parsed))
+	}
+	return parsed
 }
 
-func getPositiveInt(lookup LookupFunc, key string, fallback int) (int, error) {
-	parsed, err := getInt(lookup, key, fallback)
-	if err != nil {
-		return 0, err
-	}
-	if parsed <= 0 {
-		return 0, fmt.Errorf("%s must be greater than 0, got %d", key, parsed)
-	}
-	return parsed, nil
-}
-
-func parseLogLevel(raw string) (slog.Level, error) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
+func (e *envReader) logLevel(key, fallback string) slog.Level {
+	raw := e.text(key, fallback)
+	switch strings.ToLower(raw) {
+	case "":
+		return 0
 	case "debug":
-		return slog.LevelDebug, nil
+		return slog.LevelDebug
 	case "info":
-		return slog.LevelInfo, nil
+		return slog.LevelInfo
 	case "warn", "warning":
-		return slog.LevelWarn, nil
+		return slog.LevelWarn
 	case "error":
-		return slog.LevelError, nil
+		return slog.LevelError
 	default:
-		return 0, fmt.Errorf("LOG_LEVEL must be one of debug, info, warn, error; got %q", raw)
+		e.errs = append(e.errs, fmt.Errorf("%s must be one of debug, info, warn, error; got %q", key, raw))
+		return 0
 	}
 }

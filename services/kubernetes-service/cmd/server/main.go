@@ -3,8 +3,10 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,64 +17,49 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
-		slog.Error("kubernetes service exited with error", slog.String("service", config.ServiceName), slog.String("error", err.Error()))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// Restore default signal handling after the first signal so that a second one exits at once.
+	context.AfterFunc(ctx, stop)
+
+	if err := run(ctx, os.LookupEnv, os.Stdout); err != nil {
+		newLogger(os.Stdout, slog.LevelInfo).Error(
+			"kubernetes service exited with error",
+			slog.String("error", err.Error()),
+		)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	cfg, err := config.LoadFromEnv()
+// run loads configuration, binds the listener and serves until ctx is cancelled.
+func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) error {
+	cfg, err := config.Load(lookup)
 	if err != nil {
-		return err
+		return fmt.Errorf("load configuration: %w", err)
 	}
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: cfg.LogLevel,
-	})).With(
-		slog.String("service", config.ServiceName),
-		slog.String("cluster_id", cfg.ClusterID),
-	)
-
-	readiness := api.NewAtomicReadiness(true)
-	router := api.NewRouter(logger, cfg.ClusterID, readiness)
-
+	logger := newLogger(logOutput, cfg.LogLevel).With(slog.String("cluster_id", cfg.ClusterID))
+	readiness := api.NewAtomicReadiness(false)
 	server := &http.Server{
-		Addr:              cfg.Address(),
-		Handler:           router,
+		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		ReadTimeout:       cfg.ReadTimeout(),
 		WriteTimeout:      cfg.WriteTimeout(),
 		IdleTimeout:       cfg.IdleTimeout(),
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	serverErrCh := make(chan error, 1)
-	go func() {
-		logger.Info("starting HTTP server", slog.String("address", cfg.Address()))
-		if serveErr := server.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			serverErrCh <- serveErr
-		}
-		close(serverErrCh)
-	}()
-
-	select {
-	case serveErr := <-serverErrCh:
-		return serveErr
-	case <-ctx.Done():
-		logger.Info("shutdown signal received, draining connections")
-		readiness.SetReady(false)
-
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout())
-		defer cancel()
-
-		if shutdownErr := server.Shutdown(shutdownCtx); shutdownErr != nil {
-			return shutdownErr
-		}
-
-		logger.Info("HTTP server stopped gracefully")
-		return nil
+	listener, err := net.Listen("tcp", cfg.Address())
+	if err != nil {
+		return fmt.Errorf("bind HTTP listener: %w", err)
 	}
+
+	return serve(ctx, logger, server, listener, readiness, shutdownPolicy{
+		drainDelay: cfg.ShutdownDrainDelay(),
+		timeout:    cfg.ShutdownTimeout(),
+	})
+}
+
+func newLogger(output io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level})).
+		With(slog.String("service", config.ServiceName))
 }
