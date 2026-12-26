@@ -1,0 +1,108 @@
+# KubePilot Architecture
+
+KubePilot is a polyglot Kubernetes troubleshooting and operations platform built from three
+independently deployable application components behind a thin Nginx reverse proxy.
+
+> **Current status (Phase 0):** The Go Kubernetes service and Python AI service are scaffolds that
+> implement `GET /api/v1/health` and `GET /api/v1/ready` only. The React frontend is a layout shell
+> that makes no API calls. PostgreSQL (`pgvector`) runs in Docker Compose, but
+> `database/migrations/` does not exist yet and no service connects to PostgreSQL, a Kubernetes
+> cluster, Prometheus, Loki, or an LLM provider.
+
+## Documents in this section
+
+- [Service Boundaries](service-boundaries.md): component responsibilities, prohibitions, trust
+  boundaries, and database table ownership.
+- [Data Flows](data-flows.md): request and streaming flows for resource queries, AI investigations,
+  and human-approved remediation.
+
+Related references:
+
+- [Architecture Decision Records](../decisions/README.md) (especially
+  [ADR 0001](../decisions/0001-service-boundaries.md),
+  [ADR 0002](../decisions/0002-thin-reverse-proxy-and-sse.md),
+  [ADR 0003](../decisions/0003-single-owner-database-tables.md), and
+  [ADR 0004](../decisions/0004-nginx-reverse-proxy-and-routing.md))
+- [Kubernetes service OpenAPI specification](../../contracts/openapi/kubernetes-service.yaml)
+- [AI service OpenAPI specification](../../contracts/openapi/ai-service.yaml)
+- [Local stack development](../development/local-stack.md)
+
+## System components
+
+Solid boxes and arrows represent components and connections that exist in the Phase 0 local stack.
+Dashed boxes and arrows represent planned components and connections from
+[`plans/project.md`](../../plans/project.md).
+
+```mermaid
+flowchart LR
+  browser["Browser"]
+
+  subgraph stack["Local Docker Compose Stack"]
+    proxy["Reverse Proxy<br/>Nginx (unprivileged)<br/>:8080 (host :3000)"]
+    ui["Frontend<br/>React + TypeScript<br/>Nginx SPA :8080"]
+    k8s["Kubernetes Service<br/>Go (net/http)<br/>:8080"]
+    ai["AI Service<br/>Python (FastAPI)<br/>:8082"]
+    db[("PostgreSQL + pgvector<br/>:5432")]
+  end
+
+  subgraph external["External / Target Infrastructure (Planned)"]
+    cluster["Kubernetes API<br/>(Kind / EKS / GKE)"]
+    prom["Prometheus"]
+    loki["Loki"]
+    llm["LLM Provider<br/>(OpenAI / Ollama)"]
+  end
+
+  browser -->|"HTTP (single origin)"| proxy
+  proxy -->|"/"| ui
+  proxy -->|"/api/v1/k8s/health, /ready"| k8s
+  proxy -->|"/api/v1/ai/health, /ready"| ai
+  proxy -->|"other /api/v1/* (REST)"| k8s
+  proxy -.->|"/api/v1/investigations, /conversations, /chat (REST, SSE)"| ai
+
+  ai -.->|"Typed tools (REST)"| k8s
+  ai -.->|"SQL (owned tables)"| db
+  k8s -.->|"SQL (owned tables)"| db
+
+  k8s -.->|"client-go / informers"| cluster
+  k8s -.->|"HTTP API"| prom
+  k8s -.->|"HTTP API"| loki
+  ai -.->|"HTTPS / HTTP"| llm
+
+  classDef planned stroke-dasharray: 5 5
+  class cluster,prom,loki,llm planned
+```
+
+| Component          | Path                           | Runtime (Phase 0)                            | Primary role                                                                            |
+| ------------------ | ------------------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Reverse proxy      | `infrastructure/local/proxy/`  | `nginxinc/nginx-unprivileged:1.27.4-alpine`  | Single browser origin; path routing and SSE passthrough; no business logic              |
+| Frontend           | `frontend/`                    | React, TypeScript, Vite, Nginx SPA container | Operations dashboard, AI assistant UI, incident views, and remediation approval UI      |
+| Kubernetes service | `services/kubernetes-service/` | Go `net/http` (`ServeMux`), `log/slog`       | Authoritative gateway to Kubernetes, Prometheus, and Loki; executes approved operations |
+| AI service         | `services/ai-service/`         | Python, FastAPI, Uvicorn                     | LangGraph investigation workflow, LLM provider abstraction, RAG, and conversations      |
+| PostgreSQL         | `docker-compose.yml`           | `pgvector/pgvector:0.8.0-pg17`               | Relational persistence and `pgvector` semantic search (no active connections yet)       |
+
+## Reverse proxy routing
+
+The browser communicates with a single origin (`http://localhost:3000` locally, configurable via
+`PROXY_PORT`). Routing is defined in
+[`infrastructure/local/proxy/nginx.conf`](../../infrastructure/local/proxy/nginx.conf) and governed
+by [ADR 0002](../decisions/0002-thin-reverse-proxy-and-sse.md) and
+[ADR 0004](../decisions/0004-nginx-reverse-proxy-and-routing.md).
+
+The proxy forwards `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Request-ID`
+to upstreams. Both backend services validate `X-Request-ID` (or generate a UUID when absent or
+invalid) and echo it in response headers and structured logs.
+
+| Nginx `location`            | Upstream target                                | Proxy behaviour                                                                         | Backend status (Phase 0)                                             |
+| --------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `= /api/v1/ai/health`       | `http://ai-service:8082/api/v1/health`         | Exact match; rewrites path                                                              | Implemented                                                          |
+| `= /api/v1/ai/ready`        | `http://ai-service:8082/api/v1/ready`          | Exact match; rewrites path                                                              | Implemented                                                          |
+| `= /api/v1/k8s/health`      | `http://kubernetes-service:8080/api/v1/health` | Exact match; rewrites path                                                              | Implemented                                                          |
+| `= /api/v1/k8s/ready`       | `http://kubernetes-service:8080/api/v1/ready`  | Exact match; rewrites path                                                              | Implemented                                                          |
+| `^~ /api/v1/investigations` | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                   |
+| `^~ /api/v1/chat`           | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                   |
+| `^~ /api/v1/conversations`  | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                   |
+| `/api/v1/`                  | `http://kubernetes-service:8080`               | Default API fallback; HTTP/1.1                                                          | Route active; health/ready implemented; resources planned (Phase 1+) |
+| `/`                         | `http://frontend:8080`                         | HTTP/1.1; frontend Nginx serves SPA with `try_files $uri $uri/ /index.html`             | Implemented                                                          |
+
+Because `/api/v1/` falls back to `kubernetes-service`, any new top-level resource prefix added to
+`ai-service` must also get a matching `location` block in `infrastructure/local/proxy/nginx.conf`.

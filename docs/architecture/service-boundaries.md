@@ -1,0 +1,108 @@
+# Service Boundaries
+
+KubePilot enforces strict separation between presentation, cluster integration, and AI reasoning so
+that privileged Kubernetes access stays isolated from untrusted inputs and LLM output. See
+[ADR 0001](../decisions/0001-service-boundaries.md) and
+[ADR 0003](../decisions/0003-single-owner-database-tables.md) for the underlying decisions.
+
+## Component responsibilities and prohibitions
+
+| Component               | Owns                                                                                       | Must never                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Frontend (`frontend/`)  | Presentation, user interaction, cluster/namespace selection, approval UI                   | Call Kubernetes, Prometheus, Loki, an LLM, or PostgreSQL directly              |
+| Reverse proxy (`proxy`) | Single browser origin, path-based routing, SSE passthrough                                 | Contain business logic, aggregate responses, or mutate payloads                |
+| Kubernetes service (Go) | All Kubernetes, Prometheus, and Loki access; normalisation; approved remediation execution | Contain AI logic, depend on `ai-service`, or expose Secret values              |
+| AI service (Python)     | LangGraph workflow, LLM providers, RAG, investigations, conversations, incident summaries  | Hold Kubernetes credentials, import a Kubernetes client, or run shell commands |
+
+Cross-cutting rules:
+
+- Services communicate only through documented HTTP/JSON APIs (and SSE for server-to-browser
+  streaming). Never import code across services.
+- Cluster-scoped APIs and data carry `cluster_id` even while only one local cluster is supported.
+- No message broker or additional datastore is introduced without an ADR.
+
+## Trust boundaries
+
+The diagram below shows where trust changes across the system. Solid boxes represent components that
+exist in Phase 0 (while the responsibilities listed inside them describe the target design); dashed
+boxes and arrows are planned.
+
+```mermaid
+flowchart TB
+  subgraph untrusted_client["Browser (Untrusted Client Input)"]
+    ui["Frontend SPA"]
+  end
+
+  subgraph edge["Single Origin Edge"]
+    proxy["Nginx Reverse Proxy<br/>(routing only)"]
+  end
+
+  subgraph ai_zone["AI Trust Zone (No Cluster Credentials)"]
+    ai["AI Service (Python)<br/>Validates HTTP input, tool args,<br/>and structured LLM output"]
+  end
+
+  subgraph k8s_zone["Cluster Trust Zone (Least-Privilege RBAC)"]
+    k8s["Kubernetes Service (Go)<br/>Validates requests, enforces RBAC,<br/>revalidates and executes remediations"]
+  end
+
+  subgraph data_zone["Persistence (Running, Not Yet Connected)"]
+    db[("PostgreSQL + pgvector<br/>Single-owner tables")]
+  end
+
+  subgraph ext_untrusted["External / Untrusted Data Sources (Planned)"]
+    cluster["Kubernetes API, Prometheus, Loki<br/>(logs, events, annotations are untrusted)"]
+    llm["LLM Provider (OpenAI / Ollama)<br/>(redacted outbound; untrusted output)"]
+  end
+
+  ui -->|"HTTP (static SPA today)"| proxy
+  ui -.->|"API calls and SSE"| proxy
+  proxy -->|"REST (health and readiness today)"| k8s
+  proxy -->|"REST (health and readiness today)"| ai
+
+  ai -.->|"Narrow typed tools (REST)"| k8s
+  ai -.->|"Redacted prompts / untrusted output"| llm
+  ai -.->|"Owned tables only"| db
+
+  k8s -.->|"Read-only RBAC (Phases 1–5)<br/>Scoped writes (Phase 6+)"| cluster
+  k8s -.->|"Owned tables only"| db
+
+  classDef planned stroke-dasharray: 5 5
+  class cluster,llm planned
+```
+
+These invariants must hold as the planned connections are implemented. Most have no code to enforce
+them in Phase 0:
+
+- **Input validation everywhere:** HTTP requests, AI tool arguments, LLM outputs, and upstream
+  responses are validated at each boundary. Raw `client-go`, ORM, or LLM SDK types are never exposed
+  through an API.
+- **Prompt-injection containment:** Container logs, Kubernetes events, annotations, runbooks, and
+  LLM outputs are treated as untrusted input. Permissions are enforced in Go code, never through
+  prompts alone.
+- **No Secret values:** The Kubernetes service must not retrieve or expose Secret values through
+  APIs, logs, or AI tools.
+- **External LLM redaction:** Sensitive infrastructure data must be redacted before being sent to an
+  external LLM provider (such as OpenAI).
+- **Approval separation:** The AI service proposes remediations through the Go API, but cannot write
+  approval state or execute cluster changes.
+
+## Database table ownership
+
+All schema changes live in `database/migrations/` (not yet created in Phase 0). Each table has
+exactly one owning service that writes to it; other services must use the owner's HTTP API
+([ADR 0003](../decisions/0003-single-owner-database-tables.md)).
+
+| Owning service         | Planned tables                                                                                                                  | Rationale                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Kubernetes service     | `clusters`, `remediation_requests`                                                                                              | Keeps cluster metadata and remediation validation, approval, and audit in Go     |
+| AI service             | `conversations`, `messages`, `investigations`, `investigation_evidence`, `incidents`, `knowledge_documents`, `knowledge_chunks` | Keeps investigation state, chat history, incidents, and `pgvector` RAG in Python |
+| Deferred (Phase 7 ADR) | `users`                                                                                                                         | Ownership will be decided by ADR before authentication is implemented in Phase 7 |
+
+Per [ADR 0003](../decisions/0003-single-owner-database-tables.md), table ownership should be
+enforced with separate per-service PostgreSQL roles when the first migrations are introduced.
+
+> **Phase 0 note:** `docker-compose.yml` passes `DATABASE_URL` and LLM environment variables to
+> `ai-service` and waits for `postgres` to be healthy, but
+> `services/ai-service/app/config/settings.py` currently reads only `AI_SERVICE_HOST`,
+> `AI_SERVICE_PORT`, `APP_ENV`, and `LOG_LEVEL`. Neither backend service opens a database connection
+> yet.
