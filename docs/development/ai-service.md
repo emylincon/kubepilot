@@ -46,6 +46,10 @@ curl -i http://localhost:8082/api/v1/health
 curl -i http://localhost:8082/api/v1/ready
 ```
 
+To run the service in a container with the rest of the stack, see
+[local stack development](local-stack.md). There, its port is not published to the host; use
+`/api/v1/ai/health` and `/api/v1/ai/ready` through the reverse proxy instead.
+
 ## Configuration
 
 | Variable          | Default       | Accepted values                                 |
@@ -57,6 +61,9 @@ curl -i http://localhost:8082/api/v1/ready
 
 Invalid configuration stops the service at startup. A variable that is set but blank is an error;
 unset it to use the default. `LOG_LEVEL` is shared with the Kubernetes service.
+
+`.env.example` also defines `DATABASE_URL`, `AI_PROVIDER` and the `OPENAI_*` and `OLLAMA_*`
+variables for planned features. The service does not read them yet.
 
 ## HTTP behaviour
 
@@ -104,7 +111,8 @@ make contracts-validate
 
 From the repository root, `make lint` and `make test` run the checks for every component. They also
 need the [Kubernetes service](kubernetes-service.md) toolchain, `golangci-lint` and the installed
-[frontend](frontend.md) dependencies.
+[frontend](frontend.md) dependencies. `make test` also runs the
+[infrastructure tests](local-stack.md#test-and-validate).
 
 The `test` workflow in `.github/workflows/test.yml` runs `pytest` and the OpenAPI validation on pull
 requests and on pushes to `main`. Ruff and mypy run in the separate `pre-commit` workflow.

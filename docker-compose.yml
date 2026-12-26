@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg17
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-kubepilot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localpassword}
+      POSTGRES_DB: ${POSTGRES_DB:-kubepilot}
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-kubepilot} -d ${POSTGRES_DB:-kubepilot}']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  kubernetes-service:
+    build:
+      context: ./services/kubernetes-service
+      dockerfile: Dockerfile
+    environment:
+      K8S_SERVICE_HOST: 0.0.0.0
+      K8S_SERVICE_PORT: '8080'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CLUSTER_ID: ${CLUSTER_ID:-local}
+    expose:
+      - '8080'
+
+  ai-service:
+    build:
+      context: ./services/ai-service
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      AI_SERVICE_HOST: 0.0.0.0
+      AI_SERVICE_PORT: '8082'
+      DATABASE_URL: postgresql://${POSTGRES_USER:-kubepilot}:${POSTGRES_PASSWORD:-localpassword}@postgres:5432/${POSTGRES_DB:-kubepilot}
+      AI_PROVIDER: ${AI_PROVIDER:-openai}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OLLAMA_BASE_URL: ${COMPOSE_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - '8082'
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    expose:
+      - '8080'
+
+  proxy:
+    image: nginxinc/nginx-unprivileged:1.27.4-alpine
+    ports:
+      - '127.0.0.1:${PROXY_PORT:-3000}:8080'
+    volumes:
+      - ./infrastructure/local/proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - frontend
+      - kubernetes-service
+      - ai-service
+
+volumes:
+  postgres_data:

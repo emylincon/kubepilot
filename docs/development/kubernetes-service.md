@@ -40,6 +40,10 @@ curl -i http://localhost:8080/api/v1/health
 curl -i http://localhost:8080/api/v1/ready
 ```
 
+To run the service in a container with the rest of the stack, see
+[local stack development](local-stack.md). There, its port is not published to the host; use
+`/api/v1/k8s/health` and `/api/v1/k8s/ready` through the reverse proxy instead.
+
 ## Configuration
 
 | Variable                            | Default   | Accepted values                                  |
@@ -57,6 +61,9 @@ curl -i http://localhost:8080/api/v1/ready
 
 Invalid configuration stops the service at startup. A variable that is set but blank is an error;
 unset it to use the default.
+
+`.env.example` also defines `KUBERNETES_MODE`, `PROMETHEUS_URL` and `LOKI_URL` for planned features.
+The service does not read them yet.
 
 ## HTTP behaviour
 
