@@ -23,8 +23,8 @@ Cross-cutting rules:
 
 ## Trust boundaries
 
-The diagram below shows where trust changes across the system. Solid boxes represent components that
-exist in Phase 0 (while the responsibilities listed inside them describe the target design); dashed
+The diagram below shows where trust changes across the system. Solid boxes and arrows are
+implemented (while the responsibilities listed inside the boxes describe the target design); dashed
 boxes and arrows are planned.
 
 ```mermaid
@@ -49,29 +49,36 @@ flowchart TB
     db[("PostgreSQL + pgvector<br/>Single-owner tables")]
   end
 
-  subgraph ext_untrusted["External / Untrusted Data Sources (Planned)"]
-    cluster["Kubernetes API, Prometheus, Loki<br/>(logs, events, annotations are untrusted)"]
+  subgraph ext_untrusted["External / Untrusted Data Sources"]
+    cluster["Kubernetes API<br/>(logs, events, annotations are untrusted)"]
+    obs["Prometheus, Loki<br/>(metrics and logs are untrusted)"]
     llm["LLM Provider (OpenAI / Ollama)<br/>(redacted outbound; untrusted output)"]
   end
 
   ui -->|"HTTP (static SPA today)"| proxy
   ui -.->|"API calls and SSE"| proxy
-  proxy -->|"REST (health and readiness today)"| k8s
+  proxy -->|"REST (health, readiness, cluster metadata today)"| k8s
   proxy -->|"REST (health and readiness today)"| ai
 
   ai -.->|"Narrow typed tools (REST)"| k8s
   ai -.->|"Redacted prompts / untrusted output"| llm
   ai -.->|"Owned tables only"| db
 
+  k8s -->|"GET /version with kubeconfig or<br/>service account credentials"| cluster
   k8s -.->|"Read-only RBAC (Phases 1–5)<br/>Scoped writes (Phase 6+)"| cluster
+  k8s -.->|"Bounded queries"| obs
   k8s -.->|"Owned tables only"| db
 
   classDef planned stroke-dasharray: 5 5
-  class cluster,llm planned
+  class obs,llm planned
 ```
 
+The Kubernetes service is the only component that loads cluster credentials, from a kubeconfig or a
+mounted service account. It returns fixed messages for Kubernetes API errors and logs only the
+mapped error code and status, so upstream error text does not reach clients or request logs.
+
 These invariants must hold as the planned connections are implemented. Most have no code to enforce
-them in Phase 0:
+them yet:
 
 - **Input validation everywhere:** HTTP requests, AI tool arguments, LLM outputs, and upstream
   responses are validated at each boundary. Raw `client-go`, ORM, or LLM SDK types are never exposed
@@ -88,8 +95,8 @@ them in Phase 0:
 
 ## Database table ownership
 
-All schema changes live in `database/migrations/` (not yet created in Phase 0). Each table has
-exactly one owning service that writes to it; other services must use the owner's HTTP API
+All schema changes live in `database/migrations/` (not yet created). Each table has exactly one
+owning service that writes to it; other services must use the owner's HTTP API
 ([ADR 0003](../decisions/0003-single-owner-database-tables.md)).
 
 | Owning service         | Planned tables                                                                                                                  | Rationale                                                                        |
@@ -101,7 +108,7 @@ exactly one owning service that writes to it; other services must use the owner'
 Per [ADR 0003](../decisions/0003-single-owner-database-tables.md), table ownership should be
 enforced with separate per-service PostgreSQL roles when the first migrations are introduced.
 
-> **Phase 0 note:** `docker-compose.yml` passes `DATABASE_URL` and LLM environment variables to
+> **Current status:** `docker-compose.yml` passes `DATABASE_URL` and LLM environment variables to
 > `ai-service` and waits for `postgres` to be healthy, but
 > `services/ai-service/app/config/settings.py` currently reads only `AI_SERVICE_HOST`,
 > `AI_SERVICE_PORT`, `APP_ENV`, and `LOG_LEVEL`. Neither backend service opens a database connection

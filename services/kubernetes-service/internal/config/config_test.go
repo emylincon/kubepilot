@@ -120,6 +120,8 @@ func TestLoadAcceptsBoundaryValues(t *testing.T) {
 		{"maximum port", "K8S_SERVICE_PORT", "65535"},
 		{"minimum idle timeout", "HTTP_IDLE_TIMEOUT_SECONDS", "1"},
 		{"maximum idle timeout", "HTTP_IDLE_TIMEOUT_SECONDS", "3600"},
+		{"minimum Kubernetes timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "1"},
+		{"Kubernetes timeout below default write timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "19"},
 		{"no drain delay", "HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS", "0"},
 		{"shutdown timeout equal to write timeout", "HTTP_SHUTDOWN_TIMEOUT_SECONDS", "20"},
 	}
@@ -160,6 +162,14 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"negative drain delay", "HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS", "-1", "must be between"},
 		{"header timeout above read timeout", "HTTP_READ_HEADER_TIMEOUT_SECONDS", "16", "must not exceed"},
 		{"shutdown timeout below write timeout", "HTTP_SHUTDOWN_TIMEOUT_SECONDS", "19", "must not be less than"},
+		{"invalid Kubernetes mode", "KUBERNETES_MODE", "remote", "must be one of"},
+		{"blank Kubernetes mode", "KUBERNETES_MODE", "  ", "must not be empty"},
+		{"blank kubeconfig path", "KUBECONFIG", "", "must not be empty"},
+		{"blank Kubernetes context", "KUBERNETES_CONTEXT", " ", "must not be empty"},
+		{"blank cluster name", "CLUSTER_NAME", "", "must not be empty"},
+		{"zero Kubernetes timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "0", "must be between"},
+		{"Kubernetes timeout above max", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "61", "must be between"},
+		{"non-integer Kubernetes timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "5s", "must be an integer"},
 	}
 
 	for _, tc := range tests {
@@ -172,6 +182,104 @@ func TestLoadValidationErrors(t *testing.T) {
 			}
 			if want := tc.key + " " + tc.message; !strings.Contains(err.Error(), want) {
 				t.Errorf("expected error to contain %q, got %q", want, err)
+			}
+		})
+	}
+}
+
+func TestLoadKubernetesDefaults(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(mapLookup(map[string]string{"CLUSTER_ID": "kind-dev"}))
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if cfg.KubernetesMode != "kubeconfig" {
+		t.Errorf("expected kubeconfig mode, got %q", cfg.KubernetesMode)
+	}
+	if cfg.KubeconfigPath != "" {
+		t.Errorf("expected no kubeconfig path, got %q", cfg.KubeconfigPath)
+	}
+	if cfg.KubernetesContext != "" {
+		t.Errorf("expected no Kubernetes context, got %q", cfg.KubernetesContext)
+	}
+	if cfg.ClusterName != "kind-dev" {
+		t.Errorf("expected cluster name to default to the cluster ID, got %q", cfg.ClusterName)
+	}
+	if cfg.KubernetesRequestTimeout() != 5*time.Second {
+		t.Errorf("expected 5s Kubernetes request timeout, got %v", cfg.KubernetesRequestTimeout())
+	}
+}
+
+func TestLoadKubernetesCustomValues(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := config.Load(mapLookup(map[string]string{
+		"KUBECONFIG":                         " /home/dev/.kube/config ",
+		"KUBERNETES_CONTEXT":                 " kind-kubepilot ",
+		"CLUSTER_NAME":                       " Local Kind ",
+		"KUBERNETES_REQUEST_TIMEOUT_SECONDS": "12",
+	}))
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if cfg.KubeconfigPath != "/home/dev/.kube/config" {
+		t.Errorf("expected trimmed kubeconfig path, got %q", cfg.KubeconfigPath)
+	}
+	if cfg.KubernetesContext != "kind-kubepilot" {
+		t.Errorf("expected trimmed Kubernetes context, got %q", cfg.KubernetesContext)
+	}
+	if cfg.ClusterName != "Local Kind" {
+		t.Errorf("expected cluster name Local Kind, got %q", cfg.ClusterName)
+	}
+	if cfg.KubernetesRequestTimeout() != 12*time.Second {
+		t.Errorf("expected 12s Kubernetes request timeout, got %v", cfg.KubernetesRequestTimeout())
+	}
+}
+
+func TestLoadNormalizesKubernetesMode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		value string
+		want  string
+	}{
+		{"kubeconfig", "kubeconfig"},
+		{" KubeConfig ", "kubeconfig"},
+		{"incluster", "incluster"},
+		{" InCluster ", "incluster"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := config.Load(mapLookup(map[string]string{"KUBERNETES_MODE": tc.value}))
+			if err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+			if string(cfg.KubernetesMode) != tc.want {
+				t.Errorf("expected mode %q, got %q", tc.want, cfg.KubernetesMode)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsKubeconfigSettingsInClusterMode(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"KUBECONFIG", "KUBERNETES_CONTEXT"} {
+		t.Run(key, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := config.Load(mapLookup(map[string]string{"KUBERNETES_MODE": "incluster", key: "value"}))
+			if err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+			for _, want := range []string{key, "KUBERNETES_MODE"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("expected error to mention %s, got %q", want, err)
+				}
 			}
 		})
 	}

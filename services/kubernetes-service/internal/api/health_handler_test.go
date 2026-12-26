@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -22,7 +23,7 @@ func discardLogger() *slog.Logger {
 func TestHealthEndpointReturnsOK(t *testing.T) {
 	t.Parallel()
 
-	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true))
+	router := newRouter(api.NewAtomicReadiness(true))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
 	rec := httptest.NewRecorder()
 
@@ -60,7 +61,7 @@ func TestReadyEndpointWhenReady(t *testing.T) {
 	t.Parallel()
 
 	readiness := api.NewAtomicReadiness(true)
-	router := api.NewRouter(discardLogger(), "kind-local", readiness)
+	router := newRouter(readiness)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil)
 	rec := httptest.NewRecorder()
 
@@ -86,7 +87,7 @@ func TestReadyEndpointWhenNotReady(t *testing.T) {
 	t.Parallel()
 
 	readiness := api.NewAtomicReadiness(false)
-	router := api.NewRouter(discardLogger(), "kind-local", readiness)
+	router := newRouter(readiness)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil)
 	req.Header.Set(middleware.RequestIDHeader, "req-not-ready")
 	rec := httptest.NewRecorder()
@@ -109,10 +110,76 @@ func TestReadyEndpointWhenNotReady(t *testing.T) {
 	}
 }
 
+func TestReadyEndpointRequiresServingAndKubernetes(t *testing.T) {
+	t.Parallel()
+
+	unreachable := errors.New("dial tcp 10.0.0.1:6443: " + sensitiveText)
+	tests := []struct {
+		name       string
+		isServing  bool
+		clusterErr error
+		wantStatus int
+	}{
+		{"serving and reachable", true, nil, http.StatusOK},
+		{"serving but unreachable", true, unreachable, http.StatusServiceUnavailable},
+		{"draining but reachable", false, nil, http.StatusServiceUnavailable},
+		{"draining and unreachable", false, unreachable, http.StatusServiceUnavailable},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			readiness := api.NewKubernetesReadiness(
+				api.NewAtomicReadiness(tc.isServing),
+				&stubCluster{err: tc.clusterErr},
+			)
+			rec := httptest.NewRecorder()
+
+			newRouter(readiness).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil))
+
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("expected status %d, got %d", tc.wantStatus, rec.Code)
+			}
+			if tc.wantStatus == http.StatusOK {
+				var resp models.ReadinessResponse
+				if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+					t.Fatalf("failed to decode response: %v", err)
+				}
+				if resp.Status != "ready" {
+					t.Errorf("expected status ready, got %q", resp.Status)
+				}
+				return
+			}
+			assertSafeError(t, rec, "service_unavailable")
+		})
+	}
+}
+
+func TestReadyEndpointTracksKubernetesReachability(t *testing.T) {
+	t.Parallel()
+
+	cluster := &stubCluster{err: errors.New("connection refused")}
+	router := newRouter(api.NewKubernetesReadiness(api.NewAtomicReadiness(true), cluster))
+	readyStatus := func() int {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil))
+		return rec.Code
+	}
+
+	if got := readyStatus(); got != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503 while unreachable, got %d", got)
+	}
+	cluster.err = nil
+	if got := readyStatus(); got != http.StatusOK {
+		t.Errorf("expected status 200 after recovery, got %d", got)
+	}
+}
+
 func TestReadyEndpointWithNilChecker(t *testing.T) {
 	t.Parallel()
 
-	router := api.NewRouter(discardLogger(), "kind-local", nil)
+	router := newRouter(nil)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil)
 	rec := httptest.NewRecorder()
 

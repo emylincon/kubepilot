@@ -30,6 +30,9 @@ func TestRouterErrorsUseAPIErrorFormat(t *testing.T) {
 		{"unknown route", http.MethodGet, "/api/v1/unknown", http.StatusNotFound, "not_found", ""},
 		{"root", http.MethodGet, "/", http.StatusNotFound, "not_found", ""},
 		{"disallowed method", http.MethodPost, "/api/v1/health", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{"disallowed method on cluster", http.MethodPost, "/api/v1/cluster", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{"disallowed method on clusters", http.MethodDelete, "/api/v1/clusters", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{"path below clusters", http.MethodGet, "/api/v1/clusters/unknown", http.StatusNotFound, "not_found", ""},
 		{"handler panic", http.MethodGet, "/api/v1/ready", http.StatusInternalServerError, "internal_error", ""},
 	}
 
@@ -37,7 +40,7 @@ func TestRouterErrorsUseAPIErrorFormat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			router := api.NewRouter(discardLogger(), "kind-local", panickingReadiness{})
+			router := newRouter(panickingReadiness{})
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 			req.Header.Set(middleware.RequestIDHeader, "req-error")
 			rec := httptest.NewRecorder()
@@ -71,10 +74,38 @@ func TestRouterErrorsUseAPIErrorFormat(t *testing.T) {
 	}
 }
 
+func TestRouterServesClusterRoutes(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/api/v1/cluster", "/api/v1/clusters"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+
+			// Cluster queries do not depend on traffic readiness, so they still work while draining.
+			router := newRouter(api.NewAtomicReadiness(false))
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set(middleware.RequestIDHeader, "req-cluster")
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status 200, got %d", rec.Code)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("expected Content-Type application/json, got %q", got)
+			}
+			if got := rec.Header().Get(middleware.RequestIDHeader); got != "req-cluster" {
+				t.Errorf("expected X-Request-ID req-cluster, got %q", got)
+			}
+		})
+	}
+}
+
 func TestRouterPreservesPathCleaningRedirect(t *testing.T) {
 	t.Parallel()
 
-	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true))
+	router := newRouter(api.NewAtomicReadiness(true))
 	rec := httptest.NewRecorder()
 
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api//v1/health", nil))

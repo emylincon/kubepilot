@@ -2,14 +2,14 @@
 
 AI-Powered Kubernetes Troubleshooting and Operations Platform
 
-KubePilot is in early development. The Go Kubernetes service and the Python AI service are scaffolds
-that currently provide health endpoints only. The React frontend is a layout shell that makes no API
-calls yet. Docker Compose runs all three with PostgreSQL behind a reverse proxy. See the
-[project plan](plans/project.md).
+KubePilot is in early development. The Go Kubernetes service connects to one cluster and reports its
+metadata and readiness. The Python AI service is a scaffold that provides health endpoints only. The
+React frontend is a layout shell that makes no API calls yet. Docker Compose defines all three with
+PostgreSQL behind a reverse proxy. See the [project plan](plans/project.md).
 
 ## Architecture
 
-Solid boxes and connections exist in the local stack. Dashed boxes and connections are planned.
+Solid boxes and connections are implemented. Dashed boxes and connections are planned.
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,8 @@ flowchart LR
   k8s["Kubernetes service<br/>Go"]
   ai["AI service<br/>Python"]
   db[("PostgreSQL<br/>pgvector")]
-  cluster["Kubernetes, Prometheus, Loki"]
+  cluster["Kubernetes API"]
+  obs["Prometheus, Loki"]
   llm["LLM provider"]
 
   browser -->|HTTP| proxy
@@ -30,11 +31,12 @@ flowchart LR
   ai -.->|"typed tools over REST"| k8s
   ai -.->|SQL| db
   k8s -.->|SQL| db
-  k8s -.-> cluster
+  k8s -->|"client-go (version check)"| cluster
+  k8s -.-> obs
   ai -.-> llm
 
   classDef planned stroke-dasharray: 5 5
-  class cluster,llm planned
+  class obs,llm planned
 ```
 
 The proxy routes for investigations, conversations and chat are configured, but the AI service does
@@ -55,15 +57,17 @@ root:
 make dev
 ```
 
-Open `http://localhost:3000`, or check both backend services through the proxy from another
-terminal:
+Open `http://localhost:3000`, or check the AI service through the proxy from another terminal:
 
 ```bash
-curl http://localhost:3000/api/v1/k8s/health
 curl http://localhost:3000/api/v1/ai/health
 ```
 
-Every setting has a local default, so no `.env` file is needed. Press `Ctrl+C` to stop the stack.
+Every Compose setting has a local default, so no `.env` file is needed. Press `Ctrl+C` to stop the
+stack.
+
+> **Known limitation:** Compose does not give the Kubernetes service any cluster credentials, so
+> that container exits at startup. Run the service on the host instead, as shown below.
 
 With [Kind](https://kind.sigs.k8s.io/) also installed, manage a local Kubernetes cluster:
 
@@ -73,8 +77,19 @@ make cluster-status
 make cluster-delete
 ```
 
-The stack does not connect to this cluster yet. See
-[local stack development](docs/development/local-stack.md) for configuration, routing and
+With Go installed and the cluster running, start the Kubernetes service on the host:
+
+```bash
+KUBERNETES_CONTEXT=kind-kubepilot make dev-k8s
+```
+
+Then check the connection from another terminal:
+
+```bash
+curl http://localhost:8080/api/v1/cluster
+```
+
+See [local stack development](docs/development/local-stack.md) for configuration, routing and
 troubleshooting. To run one component without Docker, use its development guide below. Run
 `make help` to list every target.
 

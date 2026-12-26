@@ -11,6 +11,8 @@ servers:
 tags:
   - name: health
     description: Process liveness and traffic readiness.
+  - name: clusters
+    description: Configured Kubernetes cluster metadata and connection status.
 paths:
   /health:
     get:
@@ -39,7 +41,10 @@ paths:
       tags: [health]
       operationId: getReadiness
       summary: Report whether the service can accept traffic
-      description: Returns 503 during startup and while the service drains traffic before shutdown.
+      description: >-
+        Returns 200 only when the service is accepting traffic and the Kubernetes API is reachable.
+        Returns 503 during startup, while draining traffic before shutdown, or when the Kubernetes
+        API cannot be reached.
       security: []
       parameters:
         - $ref: '#/components/parameters/RequestID'
@@ -71,6 +76,74 @@ paths:
                   code: service_unavailable
                   message: Service is not ready to accept traffic.
                   request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+  /cluster:
+    get:
+      tags: [clusters]
+      operationId: getCluster
+      summary: Return metadata and connection status for the configured cluster
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+      responses:
+        '200':
+          description: Cluster metadata and connection status.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterInfo'
+        '401':
+          $ref: '#/components/responses/KubernetesUnauthorized'
+        '403':
+          $ref: '#/components/responses/KubernetesForbidden'
+        '404':
+          $ref: '#/components/responses/KubernetesNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/KubernetesError'
+        '503':
+          $ref: '#/components/responses/KubernetesUnavailable'
+        '504':
+          $ref: '#/components/responses/KubernetesTimeout'
+  /clusters:
+    get:
+      tags: [clusters]
+      operationId: listClusters
+      summary: List configured Kubernetes clusters
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+      responses:
+        '200':
+          description: Configured clusters and their connection status.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterListResponse'
+        '401':
+          $ref: '#/components/responses/KubernetesUnauthorized'
+        '403':
+          $ref: '#/components/responses/KubernetesForbidden'
+        '404':
+          $ref: '#/components/responses/KubernetesNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/KubernetesError'
+        '503':
+          $ref: '#/components/responses/KubernetesUnavailable'
+        '504':
+          $ref: '#/components/responses/KubernetesTimeout'
 components:
   parameters:
     RequestID:
@@ -121,6 +194,90 @@ components:
               code: internal_error
               message: An internal error occurred.
               request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    KubernetesUnauthorized:
+      description: Kubernetes API authentication failed.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: kubernetes_unauthorized
+              message: Kubernetes API authentication failed.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    KubernetesForbidden:
+      description: Access to the requested Kubernetes resource is forbidden.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: kubernetes_forbidden
+              message: Access to the requested Kubernetes resource is forbidden.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    KubernetesNotFound:
+      description: The requested Kubernetes resource was not found.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: kubernetes_not_found
+              message: The requested Kubernetes resource was not found.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    KubernetesError:
+      description: An upstream Kubernetes API error occurred.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: kubernetes_error
+              message: An upstream Kubernetes API error occurred.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    KubernetesUnavailable:
+      description: The Kubernetes API is currently unavailable.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: kubernetes_unavailable
+              message: The Kubernetes API is currently unavailable.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    KubernetesTimeout:
+      description: The Kubernetes API request timed out.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: kubernetes_timeout
+              message: The Kubernetes API request timed out.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
   schemas:
     RequestID:
       type: string
@@ -160,6 +317,34 @@ components:
           type: string
           format: date-time
           description: Current server time in UTC.
+    ClusterInfo:
+      type: object
+      required: [cluster_id, name, kubernetes_version, status, timestamp]
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        name:
+          type: string
+          example: Local Kind
+        kubernetes_version:
+          type: string
+          example: v1.34.0
+        status:
+          type: string
+          enum: [connected]
+        timestamp:
+          type: string
+          format: date-time
+          description: Current server time in UTC.
+    ClusterListResponse:
+      type: object
+      required: [clusters]
+      properties:
+        clusters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClusterInfo'
     ErrorResponse:
       description: Error format shared by every endpoint, including 404 responses for unknown paths.
       type: object

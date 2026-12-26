@@ -8,17 +8,23 @@ import (
 )
 
 const (
-	healthPath = "/api/v1/health"
-	readyPath  = "/api/v1/ready"
+	healthPath   = "/api/v1/health"
+	readyPath    = "/api/v1/ready"
+	clusterPath  = "/api/v1/cluster"
+	clustersPath = "/api/v1/clusters"
 )
 
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
-func NewRouter(logger *slog.Logger, clusterID string, readiness ReadinessChecker) http.Handler {
+func NewRouter(logger *slog.Logger, clusterID string, readiness ReadinessChecker, clusterHandler *ClusterHandler) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
 
 	mux.HandleFunc("GET "+healthPath, healthHandler.Health)
 	mux.HandleFunc("GET "+readyPath, healthHandler.Ready)
+	if clusterHandler != nil {
+		mux.HandleFunc("GET "+clusterPath, clusterHandler.GetCluster)
+		mux.HandleFunc("GET "+clustersPath, clusterHandler.ListClusters)
+	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, logger, http.StatusInternalServerError, "internal_error", "An internal error occurred.")
