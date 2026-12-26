@@ -29,6 +29,7 @@ flowchart LR
   proxy -.->|"investigations, conversations, chat (REST, SSE)"| ai
   ai -.->|"typed tools over REST"| k8s
   ai -.->|SQL| db
+  k8s -.->|SQL| db
   k8s -.-> cluster
   ai -.-> llm
 
@@ -79,6 +80,9 @@ troubleshooting. To run one component without Docker, use its development guide 
 
 ## Documentation
 
+- [Architecture overview](docs/architecture/README.md)
+- [Service boundaries](docs/architecture/service-boundaries.md)
+- [Data flows](docs/architecture/data-flows.md)
 - [Local stack development](docs/development/local-stack.md)
 - [Kubernetes service development](docs/development/kubernetes-service.md)
 - [AI service development](docs/development/ai-service.md)
