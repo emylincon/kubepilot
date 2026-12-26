@@ -116,8 +116,9 @@ scripts and Make targets. They need Python 3.10 or later but no Docker daemon or
 python3 -m unittest discover -s infrastructure/tests -p "test_*.py"
 ```
 
-`make test` includes them. The `test` workflow in `.github/workflows/test.yml` does not run them
-yet. Check the resolved Compose configuration with:
+`make test` includes them. The `infrastructure` job in the `test` workflow
+(`.github/workflows/test.yml`) also runs them on every pull request and push to `main`, and
+validates the resolved Compose configuration. Check the resolved Compose configuration with:
 
 ```bash
 docker compose config
