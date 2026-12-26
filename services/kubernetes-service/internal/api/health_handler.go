@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/config"
+	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/middleware"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 )
@@ -39,6 +40,57 @@ func (r *AtomicReadiness) IsReady(_ context.Context) bool {
 // SetReady updates the readiness state.
 func (r *AtomicReadiness) SetReady(ready bool) {
 	r.ready.Store(ready)
+}
+
+// KubernetesHealthChecker checks whether the Kubernetes API is reachable.
+type KubernetesHealthChecker interface {
+	CheckHealth(ctx context.Context) error
+}
+
+// KubernetesReadiness reports ready only when both the service is accepting traffic
+// and the Kubernetes API is reachable.
+type KubernetesReadiness struct {
+	serving ReadinessChecker
+	client  KubernetesHealthChecker
+	logger  *slog.Logger
+}
+
+// NewKubernetesReadiness constructs a KubernetesReadiness checker.
+func NewKubernetesReadiness(serving ReadinessChecker, client KubernetesHealthChecker) *KubernetesReadiness {
+	return &KubernetesReadiness{
+		serving: serving,
+		client:  client,
+	}
+}
+
+// WithLogger attaches a structured logger used to record safe readiness failure reasons.
+func (r *KubernetesReadiness) WithLogger(logger *slog.Logger) *KubernetesReadiness {
+	r.logger = logger
+	return r
+}
+
+// IsReady returns true when the service is serving traffic and Kubernetes is reachable.
+func (r *KubernetesReadiness) IsReady(ctx context.Context) bool {
+	if r.serving == nil || !r.serving.IsReady(ctx) {
+		return false
+	}
+	if r.client == nil {
+		return false
+	}
+	if err := r.client.CheckHealth(ctx); err != nil {
+		if r.logger != nil {
+			_, code, _ := kubernetes.MapError(err)
+			r.logger.WarnContext(
+				ctx,
+				"kubernetes readiness check failed",
+				slog.String("request_id", middleware.RequestIDFromContext(ctx)),
+				slog.String("error_code", code),
+				slog.String("reason", kubernetes.ErrorReason(err)),
+			)
+		}
+		return false
+	}
+	return true
 }
 
 // HealthHandler serves liveness and readiness endpoints.

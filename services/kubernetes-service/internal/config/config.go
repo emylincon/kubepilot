@@ -19,6 +19,7 @@ const (
 	defaultPort                     = 8080
 	defaultLogLevel                 = "info"
 	defaultClusterID                = "local"
+	defaultKubernetesMode           = "kubeconfig"
 	defaultReadHeaderTimeoutSeconds = 5
 	defaultReadTimeoutSeconds       = 15
 	defaultWriteTimeoutSeconds      = 20
@@ -26,28 +27,40 @@ const (
 
 	// The default drain delay and shutdown timeout total 25 seconds, which fits inside the
 	// default Kubernetes terminationGracePeriodSeconds of 30.
-	defaultShutdownDrainDelaySeconds = 5
-	defaultShutdownTimeoutSeconds    = 20
+	defaultShutdownDrainDelaySeconds       = 5
+	defaultShutdownTimeoutSeconds          = 20
+	defaultKubernetesRequestTimeoutSeconds = 5
 
 	minPort = 1
 	maxPort = 65535
 
 	// maxTimeoutSeconds also keeps conversions to time.Duration from overflowing.
-	maxTimeoutSeconds = 3600
+	maxTimeoutSeconds                  = 3600
+	maxKubernetesRequestTimeoutSeconds = 60
+
+	// KubernetesModeKubeconfig connects using a kubeconfig file or default loading rules.
+	KubernetesModeKubeconfig = "kubeconfig"
+	// KubernetesModeInCluster connects using the pod's mounted service account credentials.
+	KubernetesModeInCluster = "incluster"
 )
 
 // Config holds the validated startup configuration for the Kubernetes service.
 type Config struct {
-	Host                      string
-	Port                      int
-	LogLevel                  slog.Level
-	ClusterID                 string
-	ReadHeaderTimeoutSeconds  int
-	ReadTimeoutSeconds        int
-	WriteTimeoutSeconds       int
-	IdleTimeoutSeconds        int
-	ShutdownDrainDelaySeconds int
-	ShutdownTimeoutSeconds    int
+	Host                            string
+	Port                            int
+	LogLevel                        slog.Level
+	ClusterID                       string
+	ClusterName                     string
+	KubernetesMode                  string
+	KubeconfigPath                  string
+	KubernetesContext               string
+	KubernetesRequestTimeoutSeconds int
+	ReadHeaderTimeoutSeconds        int
+	ReadTimeoutSeconds              int
+	WriteTimeoutSeconds             int
+	IdleTimeoutSeconds              int
+	ShutdownDrainDelaySeconds       int
+	ShutdownTimeoutSeconds          int
 }
 
 // LookupFunc resolves an environment variable by name.
@@ -62,17 +75,23 @@ func Load(lookup LookupFunc) (Config, error) {
 	}
 
 	env := &envReader{lookup: lookup}
+	clusterID := env.text("CLUSTER_ID", defaultClusterID)
 	cfg := Config{
-		Host:                      env.text("K8S_SERVICE_HOST", defaultHost),
-		Port:                      env.integer("K8S_SERVICE_PORT", defaultPort, minPort, maxPort),
-		LogLevel:                  env.logLevel("LOG_LEVEL", defaultLogLevel),
-		ClusterID:                 env.text("CLUSTER_ID", defaultClusterID),
-		ReadHeaderTimeoutSeconds:  env.integer("HTTP_READ_HEADER_TIMEOUT_SECONDS", defaultReadHeaderTimeoutSeconds, 1, maxTimeoutSeconds),
-		ReadTimeoutSeconds:        env.integer("HTTP_READ_TIMEOUT_SECONDS", defaultReadTimeoutSeconds, 1, maxTimeoutSeconds),
-		WriteTimeoutSeconds:       env.integer("HTTP_WRITE_TIMEOUT_SECONDS", defaultWriteTimeoutSeconds, 1, maxTimeoutSeconds),
-		IdleTimeoutSeconds:        env.integer("HTTP_IDLE_TIMEOUT_SECONDS", defaultIdleTimeoutSeconds, 1, maxTimeoutSeconds),
-		ShutdownDrainDelaySeconds: env.integer("HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS", defaultShutdownDrainDelaySeconds, 0, maxTimeoutSeconds),
-		ShutdownTimeoutSeconds:    env.integer("HTTP_SHUTDOWN_TIMEOUT_SECONDS", defaultShutdownTimeoutSeconds, 1, maxTimeoutSeconds),
+		Host:                            env.text("K8S_SERVICE_HOST", defaultHost),
+		Port:                            env.integer("K8S_SERVICE_PORT", defaultPort, minPort, maxPort),
+		LogLevel:                        env.logLevel("LOG_LEVEL", defaultLogLevel),
+		ClusterID:                       clusterID,
+		ClusterName:                     env.text("CLUSTER_NAME", clusterID),
+		KubernetesMode:                  env.kubernetesMode("KUBERNETES_MODE", defaultKubernetesMode),
+		KubeconfigPath:                  env.optionalText("KUBECONFIG"),
+		KubernetesContext:               env.optionalText("KUBERNETES_CONTEXT"),
+		KubernetesRequestTimeoutSeconds: env.integer("KUBERNETES_REQUEST_TIMEOUT_SECONDS", defaultKubernetesRequestTimeoutSeconds, 1, maxKubernetesRequestTimeoutSeconds),
+		ReadHeaderTimeoutSeconds:        env.integer("HTTP_READ_HEADER_TIMEOUT_SECONDS", defaultReadHeaderTimeoutSeconds, 1, maxTimeoutSeconds),
+		ReadTimeoutSeconds:              env.integer("HTTP_READ_TIMEOUT_SECONDS", defaultReadTimeoutSeconds, 1, maxTimeoutSeconds),
+		WriteTimeoutSeconds:             env.integer("HTTP_WRITE_TIMEOUT_SECONDS", defaultWriteTimeoutSeconds, 1, maxTimeoutSeconds),
+		IdleTimeoutSeconds:              env.integer("HTTP_IDLE_TIMEOUT_SECONDS", defaultIdleTimeoutSeconds, 1, maxTimeoutSeconds),
+		ShutdownDrainDelaySeconds:       env.integer("HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS", defaultShutdownDrainDelaySeconds, 0, maxTimeoutSeconds),
+		ShutdownTimeoutSeconds:          env.integer("HTTP_SHUTDOWN_TIMEOUT_SECONDS", defaultShutdownTimeoutSeconds, 1, maxTimeoutSeconds),
 	}
 
 	// Relationships are only meaningful once every individual value is valid.
@@ -82,6 +101,17 @@ func Load(lookup LookupFunc) (Config, error) {
 		}
 		if cfg.ShutdownTimeoutSeconds < cfg.WriteTimeoutSeconds {
 			env.errs = append(env.errs, errors.New("HTTP_SHUTDOWN_TIMEOUT_SECONDS must not be less than HTTP_WRITE_TIMEOUT_SECONDS"))
+		}
+		if cfg.KubernetesRequestTimeoutSeconds >= cfg.WriteTimeoutSeconds {
+			env.errs = append(env.errs, errors.New("KUBERNETES_REQUEST_TIMEOUT_SECONDS must be less than HTTP_WRITE_TIMEOUT_SECONDS"))
+		}
+		if cfg.KubernetesMode == KubernetesModeInCluster {
+			if cfg.KubeconfigPath != "" {
+				env.errs = append(env.errs, errors.New("KUBECONFIG must not be set when KUBERNETES_MODE is incluster"))
+			}
+			if cfg.KubernetesContext != "" {
+				env.errs = append(env.errs, errors.New("KUBERNETES_CONTEXT must not be set when KUBERNETES_MODE is incluster"))
+			}
 		}
 	}
 
@@ -127,6 +157,11 @@ func (c Config) ShutdownTimeout() time.Duration {
 	return time.Duration(c.ShutdownTimeoutSeconds) * time.Second
 }
 
+// KubernetesRequestTimeout returns the configured per-request timeout for Kubernetes API calls.
+func (c Config) KubernetesRequestTimeout() time.Duration {
+	return time.Duration(c.KubernetesRequestTimeoutSeconds) * time.Second
+}
+
 // envReader reads typed variables and accumulates errors so they can be reported together.
 type envReader struct {
 	lookup LookupFunc
@@ -143,6 +178,33 @@ func (e *envReader) text(key, fallback string) string {
 		e.errs = append(e.errs, fmt.Errorf("%s must not be empty", key))
 	}
 	return value
+}
+
+func (e *envReader) optionalText(key string) string {
+	value, ok := e.lookup(key)
+	if !ok {
+		return ""
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		e.errs = append(e.errs, fmt.Errorf("%s must not be empty", key))
+	}
+	return value
+}
+
+func (e *envReader) kubernetesMode(key, fallback string) string {
+	raw := e.text(key, fallback)
+	switch strings.ToLower(raw) {
+	case "":
+		return ""
+	case KubernetesModeKubeconfig:
+		return KubernetesModeKubeconfig
+	case KubernetesModeInCluster:
+		return KubernetesModeInCluster
+	default:
+		e.errs = append(e.errs, fmt.Errorf("%s must be one of %s, %s; got %q", key, KubernetesModeKubeconfig, KubernetesModeInCluster, raw))
+		return ""
+	}
 }
 
 func (e *envReader) integer(key string, fallback, minimum, maximum int) int {

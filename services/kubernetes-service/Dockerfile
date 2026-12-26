@@ -2,7 +2,7 @@ FROM golang:1.26.0-alpine3.22 AS builder
 
 WORKDIR /src
 
-COPY go.mod ./
+COPY go.mod go.sum ./
 RUN go mod download
 
 COPY cmd ./cmd

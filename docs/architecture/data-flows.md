@@ -1,15 +1,60 @@
 # Data Flows
 
-This document describes KubePilot's three core runtime data flows.
+This document describes the implemented cluster metadata and readiness flow, then KubePilot's three
+planned core data flows.
 
-> **Current status (Phase 0):** None of the three application flows below are implemented yet.
-> Today, only health and readiness requests (`/api/v1/k8s/health`, `/api/v1/k8s/ready`,
-> `/api/v1/ai/health`, `/api/v1/ai/ready`, plus `/api/v1/health` and `/api/v1/ready` via the
-> `/api/v1/` fallback) and static SPA delivery (`/`) are active. Every sequence diagram below
-> represents the **planned** target flow defined in [`plans/project.md`](../../plans/project.md) and
+> **Current status (Phase 1 in progress):** Only the flow in section 1, health and readiness
+> requests, and static SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4
+> represent **planned** target flows defined in [`plans/project.md`](../../plans/project.md) and
 > [`AGENTS.md`](../../AGENTS.md).
 
-## 1. Resource queries (Planned — Phases 1, 2, and 4)
+## 1. Cluster metadata and readiness (Implemented)
+
+The Go Kubernetes service calls the Kubernetes API `/version` endpoint for each cluster metadata
+request, and for each readiness request while it is serving. Results are not cached. Each call is
+bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS`. The frontend does not call these endpoints yet.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Client as API client or probe
+  participant Go as Kubernetes Service (Go)
+  participant K8s as Kubernetes API
+
+  Note over Client,K8s: Cluster metadata
+  Client->>Go: GET /api/v1/cluster or /api/v1/clusters
+  Go->>K8s: GET /version (bounded by timeout)
+  alt Kubernetes responds
+    K8s-->>Go: Version information
+    Go-->>Client: 200 normalised metadata, status "connected"
+  else Error, timeout, or unreachable
+    K8s--xGo: Error or no response
+    Go->>Go: Map to a stable code and safe message
+    Go-->>Client: 401, 403, 404, 502, 503, or 504 ErrorResponse
+  end
+
+  Note over Client,K8s: Readiness
+  Client->>Go: GET /api/v1/ready
+  alt Starting or draining
+    Go-->>Client: 503 service_unavailable (Kubernetes not called)
+  else Serving
+    Go->>K8s: GET /version (bounded by timeout)
+    alt Kubernetes responds
+      K8s-->>Go: Version information
+      Go-->>Client: 200 ready
+    else Any failure
+      K8s--xGo: Error or no response
+      Go-->>Client: 503 service_unavailable
+    end
+  end
+```
+
+Requests can also arrive through the reverse proxy: `/api/v1/cluster` and `/api/v1/clusters` use the
+`/api/v1/` fallback, and `/api/v1/k8s/ready` is rewritten to `/api/v1/ready`. See
+[Kubernetes service development](../development/kubernetes-service.md#kubernetes-api-errors) for the
+error codes.
+
+## 2. Resource queries (Planned — Phases 1, 2, and 4)
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
@@ -27,7 +72,7 @@ sequenceDiagram
   participant Proxy as Nginx Proxy
   participant Go as Kubernetes Service (Go)
   participant Cache as Informer Cache [Planned]
-  participant K8s as Kubernetes API [Planned]
+  participant K8s as Kubernetes API
   participant Obs as Prometheus / Loki [Planned]
 
   Note over UI,Obs: Planned flow (Phases 1–2 for K8s resources, Phase 4 for Prometheus/Loki)
@@ -55,7 +100,7 @@ sequenceDiagram
   end
 ```
 
-## 2. Investigations with SSE (Planned — Phases 3, 4, and 5)
+## 3. Investigations with SSE (Planned — Phases 3, 4, and 5)
 
 An engineer starts an investigation or chat from the frontend. The reverse proxy routes
 `/api/v1/investigations`, `/api/v1/conversations`, and `/api/v1/chat` to the Python AI service with
@@ -109,7 +154,7 @@ sequenceDiagram
 > API supports only `GET` requests and cannot set custom headers, which affects how `POST /chat`
 > streaming and Phase 7 authentication are implemented.
 
-## 3. Remediation with approval and revalidation (Planned — Phase 6)
+## 4. Remediation with approval and revalidation (Planned — Phase 6)
 
 The AI service may propose a remediation, but it can never approve or execute it. Ownership of
 `remediation_requests` sits in the Go Kubernetes service
@@ -130,7 +175,7 @@ sequenceDiagram
   participant Proxy as Nginx Proxy
   participant Go as Kubernetes Service (Go)
   participant DB as PostgreSQL (Go tables) [Planned]
-  participant K8s as Kubernetes API [Planned]
+  participant K8s as Kubernetes API
 
   Note over AI,K8s: Planned flow (Phase 6), no remediation endpoints exist yet
 

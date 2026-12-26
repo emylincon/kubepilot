@@ -14,6 +14,7 @@ import (
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/api"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/config"
+	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
 )
 
 func main() {
@@ -38,9 +39,17 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 	}
 
 	logger := newLogger(logOutput, cfg.LogLevel).With(slog.String("cluster_id", cfg.ClusterID))
-	readiness := api.NewAtomicReadiness(false)
+
+	k8sClient, err := kubernetes.NewClientFromConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("initialize kubernetes client: %w", err)
+	}
+
+	servingReadiness := api.NewAtomicReadiness(false)
+	readiness := api.NewKubernetesReadiness(servingReadiness, k8sClient).WithLogger(logger)
+	clusterHandler := api.NewClusterHandler(logger, cfg.ClusterID, cfg.ClusterName, k8sClient)
 	server := &http.Server{
-		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness),
+		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		ReadTimeout:       cfg.ReadTimeout(),
 		WriteTimeout:      cfg.WriteTimeout(),
@@ -53,7 +62,7 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 		return fmt.Errorf("bind HTTP listener: %w", err)
 	}
 
-	return serve(ctx, logger, server, listener, readiness, shutdownPolicy{
+	return serve(ctx, logger, server, listener, servingReadiness, shutdownPolicy{
 		drainDelay: cfg.ShutdownDrainDelay(),
 		timeout:    cfg.ShutdownTimeout(),
 	})

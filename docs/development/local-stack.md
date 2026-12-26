@@ -1,8 +1,8 @@
 # Local Stack Development
 
-Docker Compose runs the three KubePilot components with PostgreSQL behind an Nginx reverse proxy.
-Separate scripts manage a local Kind cluster. The services do not connect to PostgreSQL or to the
-Kind cluster yet.
+Docker Compose defines the three KubePilot components with PostgreSQL behind an Nginx reverse proxy.
+Separate scripts manage a local Kind cluster. No service connects to PostgreSQL yet, and the
+Kubernetes service [cannot reach a cluster from Compose](#kubernetes-access).
 
 ## Prerequisites
 
@@ -18,10 +18,9 @@ From the repository root, build the images and start every container in the fore
 make dev
 ```
 
-Open `http://localhost:3000`, or check the services from another terminal:
+Open `http://localhost:3000`, or check the AI service from another terminal:
 
 ```bash
-curl -i http://localhost:3000/api/v1/k8s/ready
 curl -i http://localhost:3000/api/v1/ai/ready
 ```
 
@@ -33,6 +32,22 @@ docker compose down
 
 Database files are kept in the `postgres_data` volume. `docker compose down --volumes` also deletes
 that volume and all data in it.
+
+## Kubernetes access
+
+The Kubernetes service needs cluster credentials to start. Compose does not mount a kubeconfig or
+pass `KUBERNETES_MODE`, `KUBECONFIG`, `KUBERNETES_CONTEXT`, `KUBERNETES_REQUEST_TIMEOUT_SECONDS` or
+`CLUSTER_NAME`, so the `kubernetes-service` container exits with a `load kubeconfig` error. The
+proxy can then fail too, because Nginx must resolve every upstream name when it starts.
+
+Until Compose supports cluster access, run the service on the host against the
+[Kind cluster](#kind-cluster):
+
+```bash
+KUBERNETES_CONTEXT=kind-kubepilot make dev-k8s
+```
+
+It listens on `http://localhost:8080`. The Compose proxy does not route to it.
 
 ## Containers
 
@@ -100,6 +115,8 @@ make cluster-delete
   exist.
 - `cluster-delete` deletes the cluster. It does nothing if the cluster does not exist.
 
+To connect the Kubernetes service to this cluster, see [Kubernetes access](#kubernetes-access).
+
 The cluster is named `kubepilot` and its `kubectl` context is `kind-kubepilot`. The scripts do not
 load `.env`. To use another name, set the variable for each command:
 
@@ -136,6 +153,8 @@ docker compose build
 
 - **Cannot connect to the Docker API:** start Docker. The Kind scripts also need it, and
   `cluster-status` reports the cluster as missing when Docker is stopped.
+- **`kubernetes-service` exits, or the proxy reports `host not found in upstream`:** the service has
+  no cluster credentials. See [Kubernetes access](#kubernetes-access).
 - **Port 3000 is in use:** run `PROXY_PORT=3001 make dev` and open that port instead.
 - **Port 5432 is in use:** stop the other PostgreSQL server. This port is not configurable.
 - **The proxy returns 502:** the target service is not accepting connections. Check

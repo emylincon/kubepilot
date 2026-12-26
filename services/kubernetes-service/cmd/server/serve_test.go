@@ -174,7 +174,7 @@ func TestServeReportsNotReadyDuringDrainDelay(t *testing.T) {
 		waitDrain:  func(time.Duration) <-chan time.Time { return drainDone },
 	}
 	running := startServer(t, policy, func(readiness api.ReadinessChecker) http.Handler {
-		return api.NewRouter(slog.New(slog.DiscardHandler), "test", readiness)
+		return api.NewRouter(slog.New(slog.DiscardHandler), "test", readiness, nil)
 	})
 
 	// Connections queue in the listener backlog, so health succeeds as soon as serving starts.
