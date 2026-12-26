@@ -96,3 +96,24 @@ jobs:
       - name: Validate OpenAPI specifications
         if: hashFiles('contracts/openapi/*.yaml') != ''
         run: uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml
+
+  infrastructure:
+    name: Infrastructure (local)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: hashFiles('infrastructure/tests/test_*.py') != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Run infrastructure tests
+        if: hashFiles('infrastructure/tests/test_*.py') != ''
+        run: python3 -m unittest discover -s infrastructure/tests -p "test_*.py" -v
+
+      - name: Validate Docker Compose configuration
+        if: hashFiles('docker-compose.yml') != ''
+        run: docker compose --env-file .env.example config -q

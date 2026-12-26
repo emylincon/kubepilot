@@ -55,11 +55,15 @@ configuration.
 
 ## Backend access
 
-The browser will reach both services through a single API origin (see
-[ADR 0002](../decisions/0002-thin-reverse-proxy-and-sse.md)). The reverse proxy does not exist yet;
-choosing one belongs to [#7](https://github.com/emylincon/kubepilot/issues/7). Vite has no
-development proxy configured. When API calls are added, keep them in `src/services/` and do not call
-either service's port directly.
+The browser reaches both services through a single origin, the Nginx reverse proxy (see
+[ADR 0004](../decisions/0004-nginx-reverse-proxy-and-routing.md)). `make dev` serves the production
+build of the frontend and the API together at `http://localhost:3000`; see
+[local stack development](local-stack.md) for the routes. That build has no hot reload, so rerun
+`make dev` to pick up source changes.
+
+The Vite server started by `make dev-frontend` has no development proxy configured, so `/api/v1`
+requests to it do not reach the services. When API calls are added, keep them in `src/services/`,
+use relative `/api/v1` URLs and do not call either service's port directly.
 
 ## Test and validate
 
@@ -77,7 +81,8 @@ npm run build
 to rerun tests as files change, and `npm run format` to format files with Prettier.
 
 From the repository root, `make lint`, `make test` and `make build` include the frontend. They also
-need the [Kubernetes service](kubernetes-service.md) and [AI service](ai-service.md) toolchains.
+need the [Kubernetes service](kubernetes-service.md) and [AI service](ai-service.md) toolchains, and
+`make test` also runs the [infrastructure tests](local-stack.md#test-and-validate).
 
 The `test` workflow in `.github/workflows/test.yml` runs the frontend tests and build on pull
 requests and on pushes to `main`. ESLint, Prettier and the type check run in the separate
