@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -219,9 +221,32 @@ func TestRunFailsWhenPortIsInUse(t *testing.T) {
 		t.Fatalf("failed to listen: %v", err)
 	}
 	t.Cleanup(func() { _ = occupied.Close() })
+
+	kubeconfigPath := filepath.Join(t.TempDir(), "kubeconfig")
+	const testKubeconfig = `apiVersion: v1
+kind: Config
+current-context: test
+clusters:
+  - name: test
+    cluster:
+      server: https://127.0.0.1:6443
+users:
+  - name: test
+    user: {}
+contexts:
+  - name: test
+    context:
+      cluster: test
+      user: test
+`
+	if err := os.WriteFile(kubeconfigPath, []byte(testKubeconfig), 0o600); err != nil {
+		t.Fatalf("failed to write test kubeconfig: %v", err)
+	}
+
 	values := map[string]string{
 		"K8S_SERVICE_HOST": "127.0.0.1",
 		"K8S_SERVICE_PORT": strconv.Itoa(occupied.Addr().(*net.TCPAddr).Port),
+		"KUBECONFIG":       kubeconfigPath,
 	}
 
 	err = run(context.Background(), func(key string) (string, bool) {
