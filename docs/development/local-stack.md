@@ -110,7 +110,8 @@ KIND_CLUSTER_NAME=my-cluster make cluster-create
 ## Test and validate
 
 The infrastructure tests check the Dockerfiles, Compose file, proxy routes, `.env.example`, Kind
-scripts and Make targets. They need Python 3.10 or later but no Docker daemon or cluster:
+scripts, Make targets and the `test` CI workflow. They need Python 3.10 or later but no Docker
+daemon or cluster:
 
 ```bash
 python3 -m unittest discover -s infrastructure/tests -p "test_*.py"
@@ -122,6 +123,13 @@ validates the resolved Compose configuration. Check the resolved Compose configu
 
 ```bash
 docker compose config
+```
+
+The `docker` job in the same workflow builds the `kubernetes-service`, `ai-service` and `frontend`
+images without publishing them. To build the same images locally, with Docker running:
+
+```bash
+docker compose build
 ```
 
 ## Troubleshooting

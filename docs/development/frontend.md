@@ -84,6 +84,7 @@ From the repository root, `make lint`, `make test` and `make build` include the 
 need the [Kubernetes service](kubernetes-service.md) and [AI service](ai-service.md) toolchains, and
 `make test` also runs the [infrastructure tests](local-stack.md#test-and-validate).
 
-The `test` workflow in `.github/workflows/test.yml` runs the frontend tests and build on pull
-requests and on pushes to `main`. ESLint, Prettier and the type check run in the separate
-`pre-commit` workflow.
+The `test` workflow in `.github/workflows/test.yml` runs all of these checks on pull requests and on
+pushes to `main`, and [builds the frontend image](local-stack.md#test-and-validate). The separate
+`pre-commit` workflow also runs ESLint, Prettier and the type check. `make lint` does not run
+Prettier, so run `npm run format:check` before pushing.

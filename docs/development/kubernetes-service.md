@@ -7,6 +7,7 @@ health endpoints only and does not connect to a cluster yet.
 ## Prerequisites
 
 - Go 1.26 or later
+- [`golangci-lint`](https://golangci-lint.run/) 2.16.0, the version used in CI, only to lint
 - [`uv`](https://docs.astral.sh/uv/), only to validate the OpenAPI specification
 
 ## Run locally
@@ -98,10 +99,15 @@ the Pod's `terminationGracePeriodSeconds`. Locally, set the drain delay to `0` f
 Run the Go checks from `services/kubernetes-service/`:
 
 ```bash
-go test -race -cover ./...
+gofmt -l .
 go vet ./...
+golangci-lint run ./...
+go test -race -cover ./...
 go build -o /dev/null ./cmd/server
 ```
+
+`gofmt -l .` lists unformatted files but still exits successfully; CI fails if it lists any. Run
+`make fmt` to format them.
 
 Validate the OpenAPI specifications from the repository root:
 
@@ -109,7 +115,7 @@ Validate the OpenAPI specifications from the repository root:
 uvx openapi-spec-validator==0.9.0 contracts/openapi/*.yaml
 ```
 
-The `test` workflow in `.github/workflows/test.yml` runs the Go tests, the build and the OpenAPI
-validation on pull requests and on pushes to `main`. It also tests the [AI service](ai-service.md)
-and the [frontend](frontend.md). Formatting and lint checks run in the separate `pre-commit`
-workflow.
+The `test` workflow in `.github/workflows/test.yml` runs all of these checks on pull requests and on
+pushes to `main`. It also checks the [AI service](ai-service.md) and the [frontend](frontend.md),
+and [builds every service image](local-stack.md#test-and-validate). The separate `pre-commit`
+workflow repeats the formatting and lint checks.

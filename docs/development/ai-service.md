@@ -114,5 +114,6 @@ need the [Kubernetes service](kubernetes-service.md) toolchain, `golangci-lint` 
 [frontend](frontend.md) dependencies. `make test` also runs the
 [infrastructure tests](local-stack.md#test-and-validate).
 
-The `test` workflow in `.github/workflows/test.yml` runs `pytest` and the OpenAPI validation on pull
-requests and on pushes to `main`. Ruff and mypy run in the separate `pre-commit` workflow.
+The `test` workflow in `.github/workflows/test.yml` runs all of these checks on pull requests and on
+pushes to `main`, and [builds the service image](local-stack.md#test-and-validate). The separate
+`pre-commit` workflow also runs Ruff and mypy.
