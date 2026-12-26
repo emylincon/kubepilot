@@ -24,6 +24,15 @@ services:
       K8S_SERVICE_PORT: '8080'
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CLUSTER_ID: ${CLUSTER_ID:-local}
+      CLUSTER_NAME: ${CLUSTER_NAME:-Local Kind}
+      KUBERNETES_MODE: ${KUBERNETES_MODE:-kubeconfig}
+      KUBECONFIG: /var/run/kubepilot/kubeconfig
+      KUBERNETES_CONTEXT: ${KUBERNETES_CONTEXT:-kind-kubepilot}
+      KUBERNETES_REQUEST_TIMEOUT_SECONDS: ${KUBERNETES_REQUEST_TIMEOUT_SECONDS:-5}
+    volumes:
+      - ${COMPOSE_KUBECONFIG:-./.kubepilot/kubeconfig}:/var/run/kubepilot/kubeconfig:ro
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     expose:
       - '8080'
 

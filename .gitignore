@@ -30,6 +30,9 @@ go.work.sum
 .env
 .envrc
 
+# Local runtime artifacts (exported Kind kubeconfig for Compose)
+.kubepilot/
+
 # Python
 __pycache__/
 *.py[cod]
