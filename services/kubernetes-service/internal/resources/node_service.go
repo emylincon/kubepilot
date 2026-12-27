@@ -92,9 +92,10 @@ func normaliseNode(node *corev1.Node, clusterID string) models.Node {
 
 	conditions := make([]models.NodeCondition, 0, len(node.Status.Conditions))
 	for _, c := range node.Status.Conditions {
-		var transitionTime string
+		var transitionTime *string
 		if !c.LastTransitionTime.IsZero() {
-			transitionTime = c.LastTransitionTime.UTC().Format(time.RFC3339)
+			ts := c.LastTransitionTime.UTC().Format(time.RFC3339)
+			transitionTime = &ts
 		}
 		conditions = append(conditions, models.NodeCondition{
 			Type:               string(c.Type),
@@ -105,9 +106,10 @@ func normaliseNode(node *corev1.Node, clusterID string) models.Node {
 		})
 	}
 
-	var createdAt string
+	var createdAt *string
 	if !node.CreationTimestamp.IsZero() {
-		createdAt = node.CreationTimestamp.UTC().Format(time.RFC3339)
+		ts := node.CreationTimestamp.UTC().Format(time.RFC3339)
+		createdAt = &ts
 	}
 
 	return models.Node{

@@ -522,7 +522,8 @@ components:
         created_at:
           type: string
           format: date-time
-          description: Creation timestamp in UTC RFC 3339 format, or empty string if unavailable.
+          nullable: true
+          description: Creation timestamp in UTC RFC 3339 format, or null if unavailable.
           example: '2026-01-02T03:04:05Z'
     NamespaceListResponse:
       allOf:
@@ -552,7 +553,8 @@ components:
         last_transition_time:
           type: string
           format: date-time
-          description: Last transition timestamp in UTC RFC 3339 format, or empty string if unavailable.
+          nullable: true
+          description: Last transition timestamp in UTC RFC 3339 format, or null if unavailable.
           example: '2026-01-02T03:04:05Z'
     NodeResources:
       type: object
@@ -628,7 +630,8 @@ components:
         created_at:
           type: string
           format: date-time
-          description: Creation timestamp in UTC RFC 3339 format, or empty string if unavailable.
+          nullable: true
+          description: Creation timestamp in UTC RFC 3339 format, or null if unavailable.
           example: '2026-01-02T03:04:05Z'
     NodeListResponse:
       allOf:

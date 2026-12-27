@@ -129,13 +129,14 @@ func mustEncodeCursor(t *testing.T, offset int) string {
 func TestNamespacesEndpointReturnsListEnvelope(t *testing.T) {
 	t.Parallel()
 
+	ts := "2026-01-02T03:04:05Z"
 	rec := getNamespaces(&stubNamespaceService{resp: models.ListResponse[models.Namespace]{
 		Items: []models.Namespace{{
 			ClusterID: "kind-local",
 			Name:      "payments",
 			Status:    "Active",
 			Labels:    map[string]string{"team": "payments"},
-			CreatedAt: "2026-01-02T03:04:05Z",
+			CreatedAt: &ts,
 		}},
 		Limit:      1,
 		NextCursor: "next-page",

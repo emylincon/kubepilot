@@ -67,9 +67,10 @@ func normaliseNamespace(ns *corev1.Namespace, clusterID string) models.Namespace
 	lbls := make(map[string]string, len(ns.Labels))
 	maps.Copy(lbls, ns.Labels)
 
-	var createdAt string
+	var createdAt *string
 	if !ns.CreationTimestamp.IsZero() {
-		createdAt = ns.CreationTimestamp.UTC().Format(time.RFC3339)
+		ts := ns.CreationTimestamp.UTC().Format(time.RFC3339)
+		createdAt = &ts
 	}
 
 	return models.Namespace{

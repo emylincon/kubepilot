@@ -129,20 +129,21 @@ func TestListNamespaces_NormalisesAndSortsByName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
+	createdAtStr := createdAtUTC
 	want := []models.Namespace{
 		{
 			ClusterID: testClusterID,
 			Name:      "legacy",
 			Status:    "Terminating",
 			Labels:    map[string]string{},
-			CreatedAt: "",
+			CreatedAt: nil,
 		},
 		{
 			ClusterID: testClusterID,
 			Name:      "payments",
 			Status:    "Active",
 			Labels:    map[string]string{"team": "payments"},
-			CreatedAt: createdAtUTC,
+			CreatedAt: &createdAtStr,
 		},
 	}
 	if !reflect.DeepEqual(resp.Items, want) {

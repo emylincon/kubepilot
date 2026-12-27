@@ -40,6 +40,7 @@ func getNodes(service *stubNodeService, rawQuery string) *httptest.ResponseRecor
 func TestNodesEndpointReturnsNormalisedNodes(t *testing.T) {
 	t.Parallel()
 
+	ts := "2026-01-02T03:04:05Z"
 	rec := getNodes(&stubNodeService{resp: models.ListResponse[models.Node]{
 		Items: []models.Node{{
 			ClusterID:      "kind-local",
@@ -54,12 +55,12 @@ func TestNodesEndpointReturnsNormalisedNodes(t *testing.T) {
 				Status:             "True",
 				Reason:             "KubeletReady",
 				Message:            "kubelet is posting ready status",
-				LastTransitionTime: "2026-01-02T03:04:05Z",
+				LastTransitionTime: &ts,
 			}},
 			Capacity:    models.NodeResources{CPU: "4", Memory: "8Gi", Pods: "110", EphemeralStorage: "100Gi"},
 			Allocatable: models.NodeResources{CPU: "3500m", Memory: "7Gi", Pods: "100", EphemeralStorage: "90Gi"},
 			Labels:      map[string]string{"zone": "a"},
-			CreatedAt:   "2026-01-02T03:04:05Z",
+			CreatedAt:   &ts,
 		}},
 		Limit:      1,
 		NextCursor: "next-page",

@@ -217,6 +217,7 @@ func TestListNodes_NormalisesNode(t *testing.T) {
 		corev1.ResourceEphemeralStorage: resource.MustParse("90Gi"),
 	}
 
+	createdAtStr := createdAtUTC
 	want := models.Node{
 		ClusterID:      testClusterID,
 		Name:           "worker",
@@ -230,12 +231,12 @@ func TestListNodes_NormalisesNode(t *testing.T) {
 			Status:             "True",
 			Reason:             "KubeletReady",
 			Message:            "kubelet is posting ready status",
-			LastTransitionTime: createdAtUTC,
+			LastTransitionTime: &createdAtStr,
 		}},
 		Capacity:    models.NodeResources{CPU: "4", Memory: "8Gi", Pods: "110", EphemeralStorage: "100Gi"},
 		Allocatable: models.NodeResources{CPU: "3500m", Memory: "7Gi", Pods: "100", EphemeralStorage: "90Gi"},
 		Labels:      map[string]string{"zone": "a"},
-		CreatedAt:   createdAtUTC,
+		CreatedAt:   &createdAtStr,
 	}
 	if got := listSingleNode(t, node); !reflect.DeepEqual(got, want) {
 		t.Errorf("expected %#v, got %#v", want, got)
@@ -253,8 +254,8 @@ func TestListNodes_MissingFieldsUseEmptyValues(t *testing.T) {
 	if got.Conditions == nil || len(got.Conditions) != 0 {
 		t.Errorf("expected empty non-nil conditions, got %#v", got.Conditions)
 	}
-	if got.CreatedAt != "" {
-		t.Errorf("expected empty created_at, got %q", got.CreatedAt)
+	if got.CreatedAt != nil {
+		t.Errorf("expected nil created_at, got %q", *got.CreatedAt)
 	}
 }
 
