@@ -9,8 +9,10 @@
 All Kubernetes service collection endpoints (`/api/v1/pods`, `/api/v1/deployments`, `/api/v1/nodes`,
 `/api/v1/namespaces`, `/api/v1/events`, `/api/v1/services`) must share a consistent, bounded query
 and pagination contract (`namespace`, `label_selector`, `limit`, opaque `cursor`) and carry
-`cluster_id` through cluster-scoped responses. In Phase 1, collection endpoints read from in-memory
-informer caches (`internal/watchers/`).
+`cluster_id` through cluster-scoped responses. In Phase 1, most collection endpoints read from
+in-memory informer caches (`internal/watchers/`), while `/api/v1/namespaces` queries the Kubernetes
+API server directly with a bounded request timeout rather than maintaining a dedicated informer
+cache.
 
 ## Decision
 
