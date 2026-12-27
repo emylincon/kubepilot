@@ -15,6 +15,7 @@ import (
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/api"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/config"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
+	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/watchers"
 )
 
 func main() {
@@ -45,8 +46,15 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 		return fmt.Errorf("initialize kubernetes client: %w", err)
 	}
 
+	watcherManager, err := watchers.NewManager(k8sClient.WatchClientset(), cfg.KubernetesInformerResync(), logger)
+	if err != nil {
+		return fmt.Errorf("initialize kubernetes watchers: %w", err)
+	}
+
 	servingReadiness := api.NewAtomicReadiness(false)
-	readiness := api.NewKubernetesReadiness(servingReadiness, k8sClient).WithLogger(logger)
+	readiness := api.NewKubernetesReadiness(servingReadiness, k8sClient).
+		WithCacheSyncer(watcherManager).
+		WithLogger(logger)
 	clusterHandler := api.NewClusterHandler(logger, cfg.ClusterID, cfg.ClusterName, k8sClient)
 	server := &http.Server{
 		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler),
@@ -61,6 +69,17 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 	if err != nil {
 		return fmt.Errorf("bind HTTP listener: %w", err)
 	}
+
+	watcherCtx, cancelWatchers := context.WithCancel(ctx)
+	watcherManager.Start(watcherCtx)
+	defer func() {
+		cancelWatchers()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.ShutdownTimeout())
+		defer cancelShutdown()
+		if err := watcherManager.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("informer shutdown timed out", slog.String("error", err.Error()))
+		}
+	}()
 
 	return serve(ctx, logger, server, listener, servingReadiness, shutdownPolicy{
 		drainDelay: cfg.ShutdownDrainDelay(),

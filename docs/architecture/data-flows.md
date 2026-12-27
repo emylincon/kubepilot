@@ -1,18 +1,22 @@
 # Data Flows
 
-This document describes the implemented cluster metadata and readiness flow, then KubePilot's three
-planned core data flows.
+This document describes the implemented cluster metadata, readiness and informer cache flows, then
+KubePilot's three planned core data flows.
 
-> **Current status (Phase 1 in progress):** Only the flow in section 1, health and readiness
-> requests, and static SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4
-> represent **planned** target flows defined in [`plans/project.md`](../../plans/project.md) and
-> [`AGENTS.md`](../../AGENTS.md).
+> **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
+> SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
+> target flows defined in [`plans/project.md`](../../plans/project.md) and
+> [`AGENTS.md`](../../AGENTS.md). The informer cache in section 2 exists, but no endpoint reads it
+> yet.
 
-## 1. Cluster metadata and readiness (Implemented)
+## 1. Cluster metadata, readiness and informer caches (Implemented)
+
+### Metadata and readiness requests
 
 The Go Kubernetes service calls the Kubernetes API `/version` endpoint for each cluster metadata
-request, and for each readiness request while it is serving. Results are not cached. Each call is
-bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS`. The frontend does not call these endpoints yet.
+request, and for each readiness request once it is serving and its informer caches have synced.
+Results are not cached. Each call is bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS`. The frontend
+does not call these endpoints yet.
 
 ```mermaid
 sequenceDiagram
@@ -35,9 +39,9 @@ sequenceDiagram
 
   Note over Client,K8s: Readiness
   Client->>Go: GET /api/v1/ready
-  alt Starting or draining
-    Go-->>Client: 503 service_unavailable (Kubernetes not called)
-  else Serving
+  alt Starting, draining, or informer caches not synced
+    Go-->>Client: 503 service_unavailable (/version not called)
+  else Serving and caches synced
     Go->>K8s: GET /version (bounded by timeout)
     alt Kubernetes responds
       K8s-->>Go: Version information
@@ -54,13 +58,54 @@ Requests can also arrive through the reverse proxy: `/api/v1/cluster` and `/api/
 [Kubernetes service development](../development/kubernetes-service.md#kubernetes-api-errors) for the
 error codes.
 
+### Informer cache lifecycle
+
+`internal/watchers/` keeps in-memory caches of Pods, Deployments, Nodes and Events for all
+namespaces. The informers run in the background, independently of HTTP requests.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Main as Service lifecycle (cmd/server)
+  participant Inf as Informers and caches (internal/watchers)
+  participant K8s as Kubernetes API
+
+  Main->>Main: Bind HTTP listener
+  Main->>Inf: Start(ctx)
+  Main->>Main: Serve HTTP, /ready returns 503
+
+  Note over Inf,K8s: Each of the four informers runs independently
+  Inf->>K8s: Initial list (retried with backoff on failure)
+  K8s-->>Inf: Current objects
+  Note over Main,Inf: All four synced: /ready depends only on serving state and /version
+
+  loop Until ctx is cancelled
+    Inf->>K8s: Watch from last resource version
+    K8s-->>Inf: Change events update the cache
+    opt Watch ends or connection is lost
+      Inf->>Inf: Keep last known objects, then reconnect
+    end
+  end
+
+  Note over Main,K8s: SIGINT or SIGTERM
+  Main->>Inf: Cancel ctx, watches stop
+  Main->>Main: Drain and shut down HTTP
+  Main->>Inf: Shutdown()
+  Inf-->>Main: All informer goroutines exited
+```
+
+A disconnect does not reset the sync state. Readiness fails during an outage because the `/version`
+check fails, not because the caches become unsynced. See
+[Informer caches](../development/kubernetes-service.md#informer-caches) for configuration, required
+permissions and troubleshooting.
+
 ## 2. Resource queries (Planned — Phases 1, 2, and 4)
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
 
-- Resource listings (Pods, Deployments, Nodes, Events) prefer `client-go` informer caches over
-  repeated polling.
+- Resource listings (Pods, Deployments, Nodes, Events) read the
+  [implemented informer caches](#informer-cache-lifecycle) instead of polling the Kubernetes API.
 - Container logs are fetched on demand with bounded line and time limits.
 - Prometheus metrics and Loki logs are queried and normalised by the Go service before returning
   JSON to the browser.
@@ -71,7 +116,7 @@ sequenceDiagram
   participant UI as Frontend (React)
   participant Proxy as Nginx Proxy
   participant Go as Kubernetes Service (Go)
-  participant Cache as Informer Cache [Planned]
+  participant Cache as Informer Cache
   participant K8s as Kubernetes API
   participant Obs as Prometheus / Loki [Planned]
 
@@ -79,8 +124,9 @@ sequenceDiagram
 
   UI->>Proxy: GET /api/v1/pods?namespace=... (X-Request-ID)
   Proxy->>Go: Forward /api/v1/pods (HTTP/1.1)
-  Go->>Cache: Read normalised resource state
+  Go->>Cache: List Pods
   Cache-->>Go: Cached Pods (synced via informers)
+  Go->>Go: Normalise to API models
   Go-->>Proxy: 200 OK (JSON, bounded list + cursor)
   Proxy-->>UI: 200 OK
 

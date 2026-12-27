@@ -42,9 +42,10 @@ paths:
       operationId: getReadiness
       summary: Report whether the service can accept traffic
       description: >-
-        Returns 200 only when the service is accepting traffic and the Kubernetes API is reachable.
-        Returns 503 during startup, while draining traffic before shutdown, or when the Kubernetes
-        API cannot be reached.
+        Returns 200 only when the service is accepting traffic, its Kubernetes resource caches have
+        completed their initial sync, and the Kubernetes API is reachable. Returns 503 during
+        startup, until the caches sync, while draining traffic before shutdown, or when the
+        Kubernetes API cannot be reached.
       security: []
       parameters:
         - $ref: '#/components/parameters/RequestID'

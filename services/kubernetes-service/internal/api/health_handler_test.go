@@ -1,12 +1,15 @@
 package api_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,6 +176,90 @@ func TestReadyEndpointTracksKubernetesReachability(t *testing.T) {
 	cluster.err = nil
 	if got := readyStatus(); got != http.StatusOK {
 		t.Errorf("expected status 200 after recovery, got %d", got)
+	}
+}
+
+// stubCacheSyncer replaces the informer manager.
+type stubCacheSyncer struct {
+	isSynced bool
+}
+
+func (s *stubCacheSyncer) HasSynced() bool { return s.isSynced }
+
+func TestKubernetesReadinessRequiresSyncedCaches(t *testing.T) {
+	t.Parallel()
+
+	unreachable := errors.New("connection refused")
+	tests := []struct {
+		name       string
+		isServing  bool
+		clusterErr error
+		syncer     api.CacheSyncer
+		want       bool
+	}{
+		{"synced", true, nil, &stubCacheSyncer{isSynced: true}, true},
+		{"unsynced", true, nil, &stubCacheSyncer{}, false},
+		{"synced but draining", false, nil, &stubCacheSyncer{isSynced: true}, false},
+		{"synced but unreachable", true, unreachable, &stubCacheSyncer{isSynced: true}, false},
+		{"no syncer configured", true, nil, nil, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			readiness := api.NewKubernetesReadiness(
+				api.NewAtomicReadiness(tc.isServing),
+				&stubCluster{err: tc.clusterErr},
+			).WithCacheSyncer(tc.syncer)
+
+			if got := readiness.IsReady(context.Background()); got != tc.want {
+				t.Errorf("expected ready %t, got %t", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestReadyEndpointTracksCacheSyncAndReachability(t *testing.T) {
+	t.Parallel()
+
+	cluster := &stubCluster{}
+	syncer := &stubCacheSyncer{}
+	router := newRouter(api.NewKubernetesReadiness(api.NewAtomicReadiness(true), cluster).WithCacheSyncer(syncer))
+	assertStatus := func(stage string, want int) {
+		t.Helper()
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/ready", nil))
+		if rec.Code != want {
+			t.Errorf("expected status %d %s, got %d", want, stage, rec.Code)
+		}
+	}
+
+	assertStatus("before caches sync", http.StatusServiceUnavailable)
+	syncer.isSynced = true
+	assertStatus("after caches sync", http.StatusOK)
+	cluster.err = errors.New("connection refused")
+	assertStatus("during a transient disconnect", http.StatusServiceUnavailable)
+	cluster.err = nil
+	assertStatus("after reconnecting", http.StatusOK)
+}
+
+func TestKubernetesReadinessLogsUnsyncedCachesReason(t *testing.T) {
+	t.Parallel()
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	readiness := api.NewKubernetesReadiness(
+		api.NewAtomicReadiness(true),
+		&stubCluster{},
+	).WithCacheSyncer(&stubCacheSyncer{isSynced: false}).WithLogger(logger)
+
+	if readiness.IsReady(context.Background()) {
+		t.Fatal("expected IsReady to return false when caches are unsynced")
+	}
+	if !strings.Contains(logs.String(), `"caches_not_synced"`) {
+		t.Errorf("expected unsynced caches warning in logs, got %s", logs.String())
 	}
 }
 

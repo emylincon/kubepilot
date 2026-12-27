@@ -47,6 +47,48 @@ func TestClientReportsReachableCluster(t *testing.T) {
 	}
 }
 
+func TestClientExposesClientset(t *testing.T) {
+	t.Parallel()
+
+	clientset := fake.NewSimpleClientset()
+
+	if got := kubernetes.NewClient(clientset, testTimeout).Clientset(); got != clientset {
+		t.Errorf("expected the clientset passed to NewClient, got %v", got)
+	}
+}
+
+func TestNewClientFromConfigDisablesTimeoutOnWatchClientset(t *testing.T) {
+	t.Parallel()
+
+	kubeconfigPath := writeKubeconfig(t)
+	cfg := config.Config{
+		KubernetesMode:                  config.KubernetesModeKubeconfig,
+		KubeconfigPath:                  kubeconfigPath,
+		KubernetesRequestTimeoutSeconds: 7,
+	}
+
+	client, err := kubernetes.NewClientFromConfig(cfg)
+	if err != nil {
+		t.Fatalf("NewClientFromConfig returned error: %v", err)
+	}
+
+	reqRC, ok := client.Clientset().CoreV1().RESTClient().(*rest.RESTClient)
+	if !ok {
+		t.Fatalf("expected *rest.RESTClient for request clientset, got %T", client.Clientset().CoreV1().RESTClient())
+	}
+	if reqRC.Client == nil || reqRC.Client.Timeout != 7*time.Second {
+		t.Errorf("expected request clientset timeout 7s, got %v", reqRC.Client)
+	}
+
+	watchRC, ok := client.WatchClientset().CoreV1().RESTClient().(*rest.RESTClient)
+	if !ok {
+		t.Fatalf("expected *rest.RESTClient for watch clientset, got %T", client.WatchClientset().CoreV1().RESTClient())
+	}
+	if watchRC.Client != nil && watchRC.Client.Timeout != 0 {
+		t.Errorf("expected no timeout on watch clientset, got %v", watchRC.Client.Timeout)
+	}
+}
+
 func TestClientPreservesAPIErrors(t *testing.T) {
 	t.Parallel()
 
