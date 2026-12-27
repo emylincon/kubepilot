@@ -72,6 +72,8 @@ services:
       - '127.0.0.1:${PROXY_PORT:-3000}:8080'
     volumes:
       - ./infrastructure/local/proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infrastructure/local/proxy/docs:/usr/share/nginx/html/docs:ro
+      - ./contracts/openapi:/usr/share/nginx/html/openapi:ro
     depends_on:
       - frontend
       - kubernetes-service
