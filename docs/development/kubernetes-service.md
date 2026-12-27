@@ -133,7 +133,8 @@ is missing. The readiness check itself does not log that caches are unsynced.
 ## HTTP behaviour
 
 The [OpenAPI specification](../../contracts/openapi/kubernetes-service.yaml) is the source of truth
-for endpoints and response formats.
+for endpoints and response formats. With the local stack running, you can browse it and send
+requests from the [API contract viewer](local-stack.md#api-contract-viewer).
 
 - `/api/v1/health` returns 200 while the process can serve HTTP. Use it for liveness probes.
 - `/api/v1/ready` returns 200 only when the service is serving, all informer caches have completed

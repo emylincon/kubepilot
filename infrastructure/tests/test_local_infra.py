@@ -25,7 +25,9 @@ ENV_EXAMPLE = REPO_ROOT / ".env.example"
 GITIGNORE = REPO_ROOT / ".gitignore"
 MAKEFILE = REPO_ROOT / "Makefile"
 NGINX_CONF = REPO_ROOT / "infrastructure/local/proxy/nginx.conf"
+DOCS_INDEX = REPO_ROOT / "infrastructure/local/proxy/docs/index.html"
 KIND_DIR = REPO_ROOT / "infrastructure/local/kind"
+OPENAPI_SPECS = ("kubernetes-service.yaml", "ai-service.yaml")
 
 DOCKERFILES = (
     "services/kubernetes-service/Dockerfile",
@@ -215,6 +217,12 @@ def compose_services() -> dict[str, dict[str, str]]:
     return {name: yaml_children(block) for name, block in yaml_children(services).items()}
 
 
+def compose_volume_mounts(service_name: str) -> list[str]:
+    """Return the list of raw volume mount specifications for one Compose service."""
+    volumes = compose_services().get(service_name, {}).get("volumes", "")
+    return [item.strip("\"'") for item in re.findall(r"(?m)^\s*- (.*)$", volumes)]
+
+
 def api_server_cert_sans(text: str) -> list[str]:
     """Return the certSANs that a Kind config sets through a ClusterConfiguration patch."""
     without_comments = re.sub(r"(?m)(^|\s)#.*$", "", text)
@@ -321,6 +329,17 @@ def match_location(server: Directive, path: str) -> Directive:
     if best is None:
         raise AssertionError(f"no nginx location matches {path}")
     return best
+
+
+def resolve_location(path: str) -> Directive:
+    """Return the nginx location block that matches a request path."""
+    root = parse_nginx(read_required(NGINX_CONF))
+    outer = [root, *root.named("http")]
+    servers = [(block, server) for block in outer for server in block.named("server")]
+    if len(servers) != 1:
+        raise AssertionError(f"nginx.conf must define exactly one server, found {len(servers)}")
+    _, server = servers[0]
+    return match_location(server, path)
 
 
 def resolve_route(path: str) -> Route:
@@ -521,6 +540,33 @@ class TestDockerCompose(unittest.TestCase):
         volumes = compose_services().get("proxy", {}).get("volumes", "")
         self.assertIn("infrastructure/local/proxy", volumes)
 
+    def test_proxy_mounts_openapi_contracts_read_only(self) -> None:
+        mounts = compose_volume_mounts("proxy")
+        matching = [
+            mount
+            for mount in mounts
+            if re.match(r"^(\./)?contracts/openapi/?:[^:]+:ro$", mount)
+        ]
+        self.assertTrue(
+            matching,
+            f"proxy must mount contracts/openapi read-only (:ro); found mounts: {mounts!r}",
+        )
+
+    def test_proxy_mounts_docs_viewer_read_only(self) -> None:
+        mounts = compose_volume_mounts("proxy")
+        matching = [
+            mount
+            for mount in mounts
+            if re.match(
+                r"^(\./)?infrastructure/local/proxy/docs(/index\.html)?/?:[^:]+:ro$",
+                mount,
+            )
+        ]
+        self.assertTrue(
+            matching,
+            f"proxy must mount docs viewer read-only (:ro); found mounts: {mounts!r}",
+        )
+
     def test_kubernetes_service_mounts_exported_kubeconfig_read_only(self) -> None:
         volumes = compose_services()["kubernetes-service"].get("volumes", "")
         mounts = [item.strip("\"'") for item in re.findall(r"(?m)^\s*- (.*)$", volumes)]
@@ -616,6 +662,87 @@ class TestReverseProxy(unittest.TestCase):
                 self.assertEqual(route.setting("proxy_buffering"), "off")
                 self.assertEqual(route.setting("proxy_http_version"), "1.1")
                 self.assertEqual(route.headers().get("connection"), "")
+
+    def test_docs_paths_do_not_route_to_frontend(self) -> None:
+        for path in ("/docs", "/docs/", "/docs/index.html"):
+            with self.subTest(path=path):
+                location = resolve_location(path)
+                self.assertFalse(
+                    location.named("proxy_pass"),
+                    f"{path} must be served by proxy, not proxied to frontend",
+                )
+        docs_root = resolve_location("/docs/")
+        self.assertTrue(
+            docs_root.named("alias") or docs_root.named("root"),
+            "/docs/ location must serve static files via alias or root",
+        )
+
+    def test_docs_openapi_serves_contract_specs_statically(self) -> None:
+        mounts = compose_volume_mounts("proxy")
+        openapi_targets = [
+            mount.split(":")[1].rstrip("/")
+            for mount in mounts
+            if re.match(r"^(\./)?contracts/openapi/?:[^:]+:ro$", mount)
+        ]
+        for spec in OPENAPI_SPECS:
+            path = f"/docs/openapi/{spec}"
+            with self.subTest(path=path):
+                location = resolve_location(path)
+                self.assertFalse(
+                    location.named("proxy_pass"),
+                    f"{path} must be served statically, not proxied",
+                )
+                static_dirs = location.named("alias") or location.named("root")
+                self.assertTrue(
+                    static_dirs,
+                    f"{path} location must serve static files via alias or root",
+                )
+                served_dir = static_dirs[0].args[0].rstrip("/")
+                self.assertTrue(
+                    any(
+                        served_dir == target or served_dir.startswith(f"{target}/")
+                        for target in openapi_targets
+                    ),
+                    f"{path} static directory {served_dir!r} does not match mounted "
+                    f"contracts/openapi target(s) {openapi_targets!r}",
+                )
+
+
+class TestOpenAPIDocsViewer(unittest.TestCase):
+    """Static Swagger UI viewer serves pinned assets and switches between service contracts."""
+
+    def test_viewer_page_exists_and_uses_swagger_ui(self) -> None:
+        html = read_required(DOCS_INDEX)
+        self.assertRegex(html, r"(?i)<!doctype\s+html>|<html\b")
+        self.assertIn("SwaggerUIBundle", html)
+
+    def test_viewer_assets_use_pinned_versions(self) -> None:
+        html = read_required(DOCS_INDEX)
+        asset_urls = re.findall(r"""(?:src|href)=["'](https?://[^"']+)["']""", html)
+        self.assertTrue(asset_urls, "viewer page must load Swagger UI assets")
+        for url in asset_urls:
+            with self.subTest(url=url):
+                self.assertNotRegex(url, r"(?i)(@latest|/latest(/|$))")
+                if "swagger-ui-dist" in url:
+                    self.assertRegex(
+                        url,
+                        r"swagger-ui-dist[@/]\d+\.\d+\.\d+",
+                        f"swagger-ui-dist asset must pin an explicit semver version: {url}",
+                    )
+
+    def test_viewer_configures_both_openapi_specs_from_docs_openapi(self) -> None:
+        html = read_required(DOCS_INDEX)
+        for spec in OPENAPI_SPECS:
+            with self.subTest(spec=spec):
+                self.assertIn(f"/docs/openapi/{spec}", html)
+
+    def test_viewer_targets_same_origin_without_hardcoded_api_base_url(self) -> None:
+        html = read_required(DOCS_INDEX)
+        self.assertNotRegex(
+            html,
+            r"https?://(localhost|127\.0\.0\.1|kubernetes-service|ai-service)(:\d+)?",
+            "viewer must target same-origin /api/v1/... without hardcoded API host URLs",
+        )
 
 
 class TestEnvExample(unittest.TestCase):

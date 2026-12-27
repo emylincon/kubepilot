@@ -77,8 +77,10 @@ endpoints and response formats.
 - Send `X-Request-ID` to correlate a request with its response. The service returns the ID it used,
   and replaces a missing or invalid value with a generated UUID. Error bodies include the same ID.
 
-FastAPI also serves its generated documentation at `/docs`, `/redoc` and `/openapi.json`. The
-specification in `contracts/` takes precedence if they differ.
+FastAPI also serves its generated documentation at `/docs`, `/redoc` and `/openapi.json` on the
+service's own port. The specification in `contracts/` takes precedence if they differ. In the local
+stack, `http://localhost:3000/docs` is a different page: the
+[API contract viewer](local-stack.md#api-contract-viewer), which shows the files in `contracts/`.
 
 ## Logging
 

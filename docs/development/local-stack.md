@@ -30,6 +30,9 @@ curl -i http://localhost:3000/api/v1/k8s/ready
 curl -i http://localhost:3000/api/v1/ai/ready
 ```
 
+To browse the API contracts, open the [API contract viewer](#api-contract-viewer) at
+`http://localhost:3000/docs`.
+
 Press `Ctrl+C` to stop the containers. To remove them as well, run:
 
 ```bash
@@ -115,19 +118,42 @@ The proxy and the three application images run as non-root users.
 `infrastructure/local/proxy/nginx.conf` defines the routes.
 [ADR 0004](../decisions/0004-nginx-reverse-proxy-and-routing.md) explains them.
 
-| Request path                                                      | Target               | Notes                                    |
-| ----------------------------------------------------------------- | -------------------- | ---------------------------------------- |
-| `/api/v1/investigations`, `/api/v1/conversations`, `/api/v1/chat` | `ai-service`         | Buffering off for SSE; planned endpoints |
-| `/api/v1/ai/health`, `/api/v1/ai/ready`                           | `ai-service`         | Rewritten to `/api/v1/health`, `/ready`  |
-| `/api/v1/k8s/health`, `/api/v1/k8s/ready`                         | `kubernetes-service` | Rewritten to `/api/v1/health`, `/ready`  |
-| Other `/api/v1/*`                                                 | `kubernetes-service` | Path unchanged                           |
-| `/`                                                               | `frontend`           | Unknown paths return the application     |
+| Request path                                                      | Target                 | Notes                                          |
+| ----------------------------------------------------------------- | ---------------------- | ---------------------------------------------- |
+| `/api/v1/investigations`, `/api/v1/conversations`, `/api/v1/chat` | `ai-service`           | Buffering off for SSE; planned endpoints       |
+| `/api/v1/ai/health`, `/api/v1/ai/ready`                           | `ai-service`           | Rewritten to `/api/v1/health`, `/ready`        |
+| `/api/v1/k8s/health`, `/api/v1/k8s/ready`                         | `kubernetes-service`   | Rewritten to `/api/v1/health`, `/ready`        |
+| Other `/api/v1/*`                                                 | `kubernetes-service`   | Path unchanged                                 |
+| `/docs`, `/docs/`                                                 | `proxy` (static files) | Contract viewer; `/docs` redirects to `/docs/` |
+| `/docs/openapi/*.yaml`                                            | `proxy` (static files) | Specifications from `contracts/openapi/`       |
+| `/`                                                               | `frontend`             | Unknown paths return the application           |
 
 When the AI service gains a new top-level resource, add a matching `location` block. Otherwise its
 requests go to the Kubernetes service.
 
 The proxy looks up `kubernetes-service` through Docker's DNS at request time and caches the result
 for 10 seconds. It can therefore start, and serve the other routes, while that service is down.
+
+## API contract viewer
+
+With the stack running, open `http://localhost:3000/docs` to browse the OpenAPI specifications in
+Swagger UI. Use the selector in the top bar to switch between the two services. The proxy also
+serves the raw files:
+
+- `http://localhost:3000/docs/openapi/kubernetes-service.yaml`
+- `http://localhost:3000/docs/openapi/ai-service.yaml`
+
+Compose mounts `contracts/openapi/` and `infrastructure/local/proxy/docs/` read-only into the
+`proxy` container. After editing a specification, reload the page to see the change.
+
+**Try it out** sends real requests to `/api/v1/...` on the same origin, so they follow the
+[proxy routes](#proxy-routing). Because both services define `/health` and `/ready` under `/api/v1`,
+the viewer rewrites those probe paths to `/api/v1/k8s/*` or `/api/v1/ai/*` based on the selected
+specification so each check reaches the right service.
+
+The viewer is for local development only and must not be included in production manifests. The
+browser loads the Swagger UI assets from `unpkg.com`, so the page needs internet access; the raw
+files do not.
 
 ## Configuration
 
@@ -239,6 +265,8 @@ docker compose build
   not synced, or the service is shutting down. See
   [Informer caches](kubernetes-service.md#informer-caches).
 - **Port 3000 is in use:** run `PROXY_PORT=3001 make dev` and open that port instead.
+- **`/docs` is blank:** the browser cannot load Swagger UI from `unpkg.com`. Check your internet
+  access and any content blocker.
 - **Port 5432 is in use:** stop the other PostgreSQL server. This port is not configurable.
 - **The proxy returns 502:** the target service is not accepting connections. Check
   `docker compose ps` and `docker compose logs <service>`, and confirm that the service ports have

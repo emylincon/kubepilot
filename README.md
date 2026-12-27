@@ -66,6 +66,9 @@ curl http://localhost:3000/api/v1/cluster
 curl http://localhost:3000/api/v1/k8s/ready
 ```
 
+To browse the API contracts, open the development-only viewer at `http://localhost:3000/docs`. See
+[API contract viewer](docs/development/local-stack.md#api-contract-viewer).
+
 Every Compose setting has a local default, so no `.env` file is needed. Press `Ctrl+C` to stop the
 stack, and run `make cluster-delete` to delete the cluster.
 
