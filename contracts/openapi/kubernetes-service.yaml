@@ -156,12 +156,69 @@ components:
         does not cause an error.
       schema:
         $ref: '#/components/schemas/RequestID'
+    NamespaceQuery:
+      name: namespace
+      in: query
+      required: false
+      description: >-
+        Filter resources to a single Kubernetes namespace (DNS-1123 label). Omit to query across
+        all permitted namespaces.
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+        example: default
+    LabelSelectorQuery:
+      name: label_selector
+      in: query
+      required: false
+      description: >-
+        Kubernetes label selector expression (equality-based or set-based), such as
+        `app=payments-api` or `env in (prod,staging)`.
+      schema:
+        type: string
+        example: app=payments-api
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of items to return per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+        example: 50
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      description: >-
+        Opaque pagination cursor returned in `next_cursor` from a previous page response.
+      schema:
+        type: string
+        example: eyJ2IjoxLCJvZmZzZXQiOjUwfQ
   headers:
     RequestID:
       description: Correlation identifier used for this request.
       schema:
         $ref: '#/components/schemas/RequestID'
   responses:
+    BadRequest:
+      description: >-
+        One or more query parameters are invalid. Stable error codes: `invalid_query`,
+        `invalid_namespace`, `invalid_label_selector`, `invalid_limit`, and `invalid_cursor`.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: invalid_limit
+              message: Query parameter 'limit' must be an integer between 1 and 500.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
     MethodNotAllowed:
       description: The path exists but does not support the request method.
       headers:
@@ -346,6 +403,32 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ClusterInfo'
+    PaginatedListResponse:
+      description: >-
+        Reusable paginated collection envelope shared by resource list endpoints. Endpoint-specific
+        list schemas extend this envelope with a typed `items` array.
+      type: object
+      required: [items, limit, cluster_id]
+      properties:
+        items:
+          type: array
+          description: Page of resources. Always an empty array `[]` when no items match.
+          items: {}
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 500
+          description: Effective page size applied to this response.
+          example: 50
+        next_cursor:
+          type: string
+          description: >-
+            Opaque cursor for fetching the next page. Omitted when there are no further pages.
+          example: eyJ2IjoxLCJvZmZzZXQiOjUwfQ
+        cluster_id:
+          type: string
+          description: Identifier of the cluster the listed resources belong to.
+          example: local
     ErrorResponse:
       description: Error format shared by every endpoint, including 404 responses for unknown paths.
       type: object

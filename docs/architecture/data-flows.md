@@ -106,6 +106,10 @@ exclusively through the reverse proxy and the Go Kubernetes service.
 
 - Resource listings (Pods, Deployments, Nodes, Events) read the
   [implemented informer caches](#informer-cache-lifecycle) instead of polling the Kubernetes API.
+- Listings share one filtering and pagination contract
+  ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)). Its parser and pagination
+  helper are implemented, but no endpoint uses them yet. See
+  [Collection queries](../development/kubernetes-service.md#collection-queries).
 - Container logs are fetched on demand with bounded line and time limits.
 - Prometheus metrics and Loki logs are queried and normalised by the Go service before returning
   JSON to the browser.
@@ -122,13 +126,17 @@ sequenceDiagram
 
   Note over UI,Obs: Planned flow (Phases 1–2 for K8s resources, Phase 4 for Prometheus/Loki)
 
-  UI->>Proxy: GET /api/v1/pods?namespace=... (X-Request-ID)
-  Proxy->>Go: Forward /api/v1/pods (HTTP/1.1)
-  Go->>Cache: List Pods
-  Cache-->>Go: Cached Pods (synced via informers)
-  Go->>Go: Normalise to API models
-  Go-->>Proxy: 200 OK (JSON, bounded list + cursor)
-  Proxy-->>UI: 200 OK
+  UI->>Proxy: GET /api/v1/pods?namespace=...&label_selector=...&limit=...&cursor=...
+  Proxy->>Go: Forward /api/v1/pods (HTTP/1.1, X-Request-ID)
+  Go->>Go: Parse and validate query parameters
+  alt Invalid parameter
+    Go-->>UI: 400 ErrorResponse with a stable code (via Proxy)
+  else Valid query
+    Go->>Cache: List Pods by namespace and label selector
+    Cache-->>Go: Matching Pods (synced via informers)
+    Go->>Go: Normalise to API models, sort, and paginate
+    Go-->>UI: 200 OK: items, limit, next_cursor, cluster_id (via Proxy)
+  end
 
   opt On-demand logs or metrics
     UI->>Proxy: GET /api/v1/pods/{namespace}/{name}/logs
