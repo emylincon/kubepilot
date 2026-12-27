@@ -30,8 +30,8 @@ Related references:
 
 ## System components
 
-Solid boxes and arrows represent implemented components and connections. The Kubernetes service
-reaches the cluster only when it has credentials, which Docker Compose does not provide yet (see
+Solid boxes and arrows represent implemented components and connections. In Docker Compose, the
+Kubernetes service reaches the local Kind cluster with a kubeconfig mounted read-only (see
 [local stack development](../development/local-stack.md#kubernetes-access)). Dashed boxes and arrows
 represent planned components and connections from [`plans/project.md`](../../plans/project.md).
 
@@ -65,7 +65,7 @@ flowchart LR
   ai -.->|"SQL (owned tables)"| db
   k8s -.->|"SQL (owned tables)"| db
 
-  k8s -->|"client-go: GET /version"| cluster
+  k8s -->|"client-go: GET /version<br/>(mounted kubeconfig, TLS)"| cluster
   k8s -.->|"informers"| cluster
   k8s -.->|"HTTP API"| prom
   k8s -.->|"HTTP API"| loki
@@ -106,6 +106,10 @@ invalid) and echo it in response headers and structured logs.
 | `^~ /api/v1/conversations`  | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                     |
 | `/api/v1/`                  | `http://kubernetes-service:8080`               | Default API fallback; HTTP/1.1                                                          | `/health`, `/ready`, `/cluster`, `/clusters` implemented; resources planned (Phase 1+) |
 | `/`                         | `http://frontend:8080`                         | HTTP/1.1; frontend Nginx serves SPA with `try_files $uri $uri/ /index.html`             | Implemented                                                                            |
+
+The proxy resolves `kubernetes-service` at request time through Docker's DNS, so it starts even when
+that service is down. Kubernetes routes then return 502, while the frontend and AI routes keep
+working.
 
 Because `/api/v1/` falls back to `kubernetes-service`, any new top-level resource prefix added to
 `ai-service` must also get a matching `location` block in `infrastructure/local/proxy/nginx.conf`.

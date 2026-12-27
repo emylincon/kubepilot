@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
+GITIGNORE = REPO_ROOT / ".gitignore"
 MAKEFILE = REPO_ROOT / "Makefile"
 NGINX_CONF = REPO_ROOT / "infrastructure/local/proxy/nginx.conf"
 KIND_DIR = REPO_ROOT / "infrastructure/local/kind"
@@ -36,6 +37,9 @@ DEFAULT_CLUSTER = "kubepilot"
 SYSTEM_PATH = "/usr/bin:/bin"
 COMMAND_TIMEOUT_SECONDS = 20
 FIRST_UNPRIVILEGED_PORT = 1024
+CONTAINER_KUBECONFIG = "/var/run/kubepilot/kubeconfig"
+DEFAULT_COMPOSE_KUBECONFIG = "./.kubepilot/kubeconfig"
+DOCKER_HOST_NAME = "host.docker.internal"
 
 # Mimics the kind behaviour the scripts depend on: creating an existing cluster fails, and
 # listing no clusters succeeds with a message on stderr.
@@ -59,6 +63,33 @@ case "$action" in
   "get clusters")
     if [ -s "$state" ]; then cat "$state"; else echo "No kind clusters found." >&2; fi ;;
   "get nodes") echo "$name-control-plane" ;;
+  "get kubeconfig")
+    if [ -n "$FAKE_KIND_KUBECONFIG_FAILS" ]; then
+      echo "apiVersion: v1"
+      echo "ERROR: simulated failure" >&2
+      exit 1
+    fi
+    if ! grep -Fxq -- "$name" "$state"; then echo "ERROR: no such cluster" >&2; exit 1; fi
+    cat <<EOF
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    certificate-authority-data: ZmFrZS1jYQ==
+    server: https://127.0.0.1:54321
+  name: kind-$name
+contexts:
+- context:
+    cluster: kind-$name
+    user: kind-$name
+  name: kind-$name
+current-context: kind-$name
+users:
+- name: kind-$name
+  user:
+    client-key-data: ZmFrZS1rZXk=
+EOF
+    ;;
   "create cluster")
     if [ -n "$FAKE_KIND_CREATE_FAILS" ]; then echo "ERROR: create failed" >&2; exit 1; fi
     if grep -Fxq -- "$name" "$state"; then echo "ERROR: already exists" >&2; exit 1; fi
@@ -182,6 +213,23 @@ def compose_services() -> dict[str, dict[str, str]]:
     """Return each Compose service with its raw settings."""
     services = yaml_children(read_required(COMPOSE_FILE)).get("services", "")
     return {name: yaml_children(block) for name, block in yaml_children(services).items()}
+
+
+def api_server_cert_sans(text: str) -> list[str]:
+    """Return the certSANs that a Kind config sets through a ClusterConfiguration patch."""
+    without_comments = re.sub(r"(?m)(^|\s)#.*$", "", text)
+    _, _, patches = without_comments.partition("kubeadmConfigPatches:")
+    names: list[str] = []
+    for patch in re.split(r"(?m)^\s*- [|>][+-]?\s*$", patches):
+        if not re.search(r"(?m)^\s*kind:\s*ClusterConfiguration\s*$", patch):
+            continue
+        match = re.search(
+            r"apiServer:\n(?:.*\n)*?\s+certSANs:[ \t]*(.*)\n?((?:\s*- .*\n?)*)", patch
+        )
+        if match:
+            names += re.split(r"[\[\],\s]+", match[1])
+            names += re.findall(r"(?m)^\s*- (.*)$", match[2])
+    return [name.strip().strip("\"'") for name in names if name.strip()]
 
 
 # --- Nginx parsing --------------------------------------------------------------------------------
@@ -331,6 +379,8 @@ class FakeToolsTestCase(unittest.TestCase):
         self.work_dir = Path(temporary.name)
         self.bin_dir = self.work_dir / "bin"
         self.bin_dir.mkdir()
+        # Never let a script under test touch the developer's real exported kubeconfig.
+        self.compose_kubeconfig = self.work_dir / "compose-kubeconfig"
         self.install_tool("kind", FAKE_KIND)
         self.install_tool("kubectl", FAKE_TOOL)
         self.install_tool("docker", FAKE_TOOL)
@@ -369,6 +419,7 @@ class FakeToolsTestCase(unittest.TestCase):
             "PATH": f"{self.bin_dir}:{SYSTEM_PATH}",
             "HOME": str(self.work_dir),
             "KUBECONFIG": str(self.work_dir / "kubeconfig"),
+            "COMPOSE_KUBECONFIG": str(self.compose_kubeconfig),
             "FAKE_STATE_DIR": str(self.work_dir),
             **extra_env,
         }
@@ -470,6 +521,32 @@ class TestDockerCompose(unittest.TestCase):
         volumes = compose_services().get("proxy", {}).get("volumes", "")
         self.assertIn("infrastructure/local/proxy", volumes)
 
+    def test_kubernetes_service_mounts_exported_kubeconfig_read_only(self) -> None:
+        volumes = compose_services()["kubernetes-service"].get("volumes", "")
+        mounts = [item.strip("\"'") for item in re.findall(r"(?m)^\s*- (.*)$", volumes)]
+        self.assertIn(
+            f"${{COMPOSE_KUBECONFIG:-{DEFAULT_COMPOSE_KUBECONFIG}}}:{CONTAINER_KUBECONFIG}:ro",
+            mounts,
+        )
+
+    def test_kubernetes_service_can_resolve_the_docker_host(self) -> None:
+        extra_hosts = compose_services()["kubernetes-service"].get("extra_hosts", "")
+        self.assertRegex(extra_hosts, r"host\.docker\.internal[:=]host-gateway")
+
+    def test_kubernetes_service_receives_valid_kubernetes_defaults(self) -> None:
+        raw = yaml_children(compose_services()["kubernetes-service"].get("environment", ""))
+        environment = {key: value.strip("\"'") for key, value in raw.items()}
+        expected = {
+            "KUBERNETES_MODE": "${KUBERNETES_MODE:-kubeconfig}",
+            "KUBECONFIG": CONTAINER_KUBECONFIG,
+            "KUBERNETES_CONTEXT": "${KUBERNETES_CONTEXT:-kind-kubepilot}",
+            "CLUSTER_NAME": "${CLUSTER_NAME:-Local Kind}",
+            "KUBERNETES_REQUEST_TIMEOUT_SECONDS": "${KUBERNETES_REQUEST_TIMEOUT_SECONDS:-5}",
+        }
+        for name, value in expected.items():
+            with self.subTest(variable=name):
+                self.assertEqual(environment.get(name), value)
+
 
 class TestReverseProxy(unittest.TestCase):
     """Nginx routes each path to its owning service."""
@@ -514,6 +591,23 @@ class TestReverseProxy(unittest.TestCase):
     def test_non_api_paths_route_to_frontend(self) -> None:
         paths = ("/", "/investigations/42", "/assets/index.js")
         self.assert_routes({path: ("frontend", path) for path in paths})
+
+    def test_kubernetes_routes_use_docker_dns_resolver(self) -> None:
+        for path in ("/api/v1/k8s/health", "/api/v1/k8s/ready", "/api/v1/pods"):
+            with self.subTest(path=path):
+                chain = resolve_route(path).chain
+                resolvers = [item.args for block in chain for item in block.named("resolver")]
+                self.assertTrue(resolvers, "no resolver applies to this route")
+                self.assertIn("127.0.0.11", resolvers[-1])
+                self.assertIn("valid=10s", resolvers[-1])
+
+    def test_kubernetes_routes_resolve_upstream_at_request_time(self) -> None:
+        # Nginx refuses to start when a literal proxy_pass or upstream host cannot be resolved.
+        for path in ("/api/v1/k8s/health", "/api/v1/k8s/ready", "/api/v1/pods"):
+            with self.subTest(path=path):
+                target = resolve_route(path).chain[-1].named("proxy_pass")[0].args[0]
+                self.assertRegex(target, r"^(https?://)?\$", "proxy_pass host is not a variable")
+        self.assertNotRegex(read_required(NGINX_CONF), r"(?m)^\s*server\s+kubernetes-service\b")
 
     def test_streaming_routes_disable_buffering(self) -> None:
         for path in ("/api/v1/investigations/42/events", "/api/v1/conversations", "/api/v1/chat"):
@@ -565,6 +659,9 @@ class TestEnvExample(unittest.TestCase):
         self.assertEqual(self.values.get("PROXY_PORT"), "3000")
         self.assertEqual(self.values.get("KIND_CLUSTER_NAME"), DEFAULT_CLUSTER)
 
+    def test_compose_kubeconfig_has_safe_local_default(self) -> None:
+        self.assertEqual(self.values.get("COMPOSE_KUBECONFIG"), DEFAULT_COMPOSE_KUBECONFIG)
+
     def test_database_url_matches_postgres_credentials(self) -> None:
         raw_url = self.values.get("DATABASE_URL", "")
         url = urlsplit(re.sub(r"\$\{(\w+)\}", lambda match: self.values.get(match[1], ""), raw_url))
@@ -576,6 +673,14 @@ class TestEnvExample(unittest.TestCase):
                 for key in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
             ),
         )
+
+
+class TestGitignore(unittest.TestCase):
+    """Generated credentials cannot be committed by accident."""
+
+    def test_exported_kubeconfig_directory_is_ignored(self) -> None:
+        patterns = {line.strip() for line in read_required(GITIGNORE).splitlines()}
+        self.assertTrue(patterns & {".kubepilot/", "/.kubepilot/"}, ".kubepilot/ is not ignored")
 
 
 class TestKindFiles(unittest.TestCase):
@@ -594,6 +699,15 @@ class TestKindFiles(unittest.TestCase):
         for image in re.findall(r"(?m)^[\s-]*image:\s*[\"']?([^\s\"']+)", text):
             with self.subTest(image=image):
                 self.assertTrue(is_pinned(image))
+
+    def test_api_server_certificate_covers_the_docker_host(self) -> None:
+        text = read_required(KIND_DIR / "cluster-config.yaml")
+        self.assertIn(DOCKER_HOST_NAME, api_server_cert_sans(text))
+
+    def test_api_server_certificate_still_covers_loopback(self) -> None:
+        # Kind merges patches by replacing lists, which drops its own loopback entry.
+        text = read_required(KIND_DIR / "cluster-config.yaml")
+        self.assertIn("127.0.0.1", api_server_cert_sans(text))
 
     def test_scripts_are_executable_and_use_strict_mode(self) -> None:
         for name in KIND_SCRIPTS:
@@ -675,6 +789,162 @@ class TestKindScripts(FakeToolsTestCase):
                 self.assertNotRegex(completed.stderr, r"line \d+: kind: ")
 
 
+class TestComposeKubeconfigExport(FakeToolsTestCase):
+    """Kind scripts manage the kubeconfig that Compose mounts into the Kubernetes service."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # A copy lets the default, repository-relative path be tested without touching the real one.
+        self.repo_copy = self.work_dir / "repo"
+        self.scripts_copy = self.repo_copy / "infrastructure/local/kind"
+        shutil.copytree(KIND_DIR, self.scripts_copy)
+        self.default_kubeconfig = self.repo_copy / ".kubepilot/kubeconfig"
+
+    def run_with_default_path(
+        self, name: str, umask: str = "022"
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a copied script with COMPOSE_KUBECONFIG unset and the given umask."""
+        return self.run_command(
+            "/bin/bash",
+            "-c",
+            'unset COMPOSE_KUBECONFIG; umask "$1"; exec "$2"',
+            "bash",
+            umask,
+            str(self.scripts_copy / name),
+        )
+
+    def assert_container_ready(self, kubeconfig: Path, cluster: str = DEFAULT_CLUSTER) -> None:
+        """Assert that a kubeconfig reaches the cluster from a container with TLS verified."""
+        self.assertTrue(kubeconfig.is_file(), f"kubeconfig was not exported: {kubeconfig}")
+        text = kubeconfig.read_text(encoding="utf-8")
+        self.assertIn(f"server: https://{DOCKER_HOST_NAME}:54321", text)
+        self.assertNotIn("127.0.0.1", text)
+        self.assertIn(f"current-context: kind-{cluster}", text)
+        self.assertIn("certificate-authority-data: ZmFrZS1jYQ==", text)
+        self.assertNotIn("insecure-skip-tls-verify", text)
+
+    def assert_modes(self) -> None:
+        """Assert a private directory holding a file that the container user can read."""
+        self.assertTrue(self.default_kubeconfig.is_file(), "kubeconfig was not exported")
+        self.assertEqual(oct(self.default_kubeconfig.parent.stat().st_mode & 0o777), "0o700")
+        self.assertEqual(oct(self.default_kubeconfig.stat().st_mode & 0o777), "0o644")
+
+    def test_create_exports_container_ready_kubeconfig_to_repository_root(self) -> None:
+        completed = self.run_with_default_path("create.sh")
+        self.assert_succeeded(completed)
+        self.assert_container_ready(self.default_kubeconfig)
+        self.assertNotIn("client-key-data", completed.stdout + completed.stderr)
+
+    def test_create_exports_kubeconfig_of_the_named_cluster(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.assert_succeeded(self.run_script("create.sh", KIND_CLUSTER_NAME="custom"))
+        self.assert_container_ready(self.compose_kubeconfig, cluster="custom")
+
+    def test_create_resolves_relative_path_from_repository_root(self) -> None:
+        # Compose resolves the same variable relative to docker-compose.yml, not the caller's cwd.
+        completed = self.run_command(
+            str(self.scripts_copy / "create.sh"), COMPOSE_KUBECONFIG="./.kubepilot/other"
+        )
+        self.assert_succeeded(completed)
+        self.assert_container_ready(self.repo_copy / ".kubepilot/other")
+
+    def test_create_sets_modes_regardless_of_umask(self) -> None:
+        for umask in ("000", "022", "077"):
+            with self.subTest(umask=umask):
+                shutil.rmtree(self.default_kubeconfig.parent, ignore_errors=True)
+                self.assert_succeeded(self.run_with_default_path("create.sh", umask))
+                self.assert_modes()
+
+    def test_create_corrects_modes_of_existing_paths(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.default_kubeconfig.parent.mkdir()
+        self.default_kubeconfig.parent.chmod(0o755)
+        self.default_kubeconfig.write_text("# Generated by KubePilot\nstale\n", encoding="utf-8")
+        self.default_kubeconfig.chmod(0o666)
+        self.assert_succeeded(self.run_with_default_path("create.sh"))
+        self.assert_modes()
+
+    def test_create_refreshes_kubeconfig_when_cluster_exists(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.compose_kubeconfig.write_text("# Generated by KubePilot\nstale\n", encoding="utf-8")
+        self.assert_succeeded(self.run_script("create.sh"))
+        self.assert_container_ready(self.compose_kubeconfig)
+        self.assertNotIn("stale", self.compose_kubeconfig.read_text(encoding="utf-8"))
+        self.assertNotIn("create cluster", self.kind_calls())
+
+    def test_create_refuses_to_overwrite_foreign_kubeconfig(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.compose_kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+        completed = self.run_script("create.sh")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("not generated by KubePilot", completed.stderr)
+        self.assertEqual(
+            self.compose_kubeconfig.read_text(encoding="utf-8"),
+            "apiVersion: v1\nkind: Config\n",
+        )
+
+    def test_create_replaces_empty_directory_at_kubeconfig_path(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.compose_kubeconfig.mkdir()
+        self.assert_succeeded(self.run_script("create.sh"))
+        self.assertTrue(self.compose_kubeconfig.is_file())
+        self.assert_container_ready(self.compose_kubeconfig)
+
+    def test_create_fails_on_non_empty_directory_at_kubeconfig_path(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.compose_kubeconfig.mkdir()
+        sentinel = self.compose_kubeconfig / "keep"
+        sentinel.write_text("data", encoding="utf-8")
+        completed = self.run_script("create.sh")
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertTrue(sentinel.is_file())
+
+    def test_create_rejects_shared_custom_directory(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        shared_dir = self.work_dir / "shared"
+        shared_dir.mkdir(mode=0o755)
+        shared_dir.chmod(0o755)
+        target = shared_dir / "kubeconfig"
+        completed = self.run_script("create.sh", COMPOSE_KUBECONFIG=str(target))
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("accessible to other users", completed.stderr)
+        self.assertFalse(target.exists())
+
+    def test_create_fails_clearly_when_kubeconfig_cannot_be_read(self) -> None:
+        for existing in ([], [DEFAULT_CLUSTER]):
+            with self.subTest(existing_clusters=existing):
+                self.set_clusters(*existing)
+                completed = self.run_script("create.sh", FAKE_KIND_KUBECONFIG_FAILS="1")
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertRegex(completed.stderr, r"(?i)error:.*kubeconfig")
+                self.assertFalse(self.compose_kubeconfig.exists(), "partial kubeconfig was left")
+
+    def test_delete_removes_exported_kubeconfig(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.default_kubeconfig.parent.mkdir()
+        self.default_kubeconfig.write_text("# Generated by KubePilot\nexported\n", encoding="utf-8")
+        self.assert_succeeded(self.run_with_default_path("delete.sh"))
+        self.assertEqual(self.clusters(), [])
+        self.assertFalse(self.default_kubeconfig.exists(), "kubeconfig was not removed")
+
+    def test_delete_removes_kubeconfig_at_configured_path(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.compose_kubeconfig.write_text("# Generated by KubePilot\nexported\n", encoding="utf-8")
+        self.assert_succeeded(self.run_script("delete.sh"))
+        self.assertFalse(self.compose_kubeconfig.exists(), "kubeconfig was not removed")
+
+    def test_delete_preserves_foreign_kubeconfig(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.compose_kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+        self.assert_succeeded(self.run_script("delete.sh"))
+        self.assertTrue(self.compose_kubeconfig.is_file())
+
+    def test_delete_succeeds_when_kubeconfig_is_absent(self) -> None:
+        self.set_clusters(DEFAULT_CLUSTER)
+        self.assert_succeeded(self.run_with_default_path("delete.sh"))
+        self.assertEqual(self.clusters(), [])
+
+
 class TestMakefile(FakeToolsTestCase):
     """Make targets exist, are documented and do real work."""
 
@@ -684,9 +954,14 @@ class TestMakefile(FakeToolsTestCase):
         make = shutil.which("make")
         if make is None:
             self.fail("make is required to test the Makefile")
-        # A command-line variable overrides any name set in a developer's own .env file.
+        # Command-line variables override any values set in a developer's own .env file.
         return self.run_command(
-            make, "-C", str(REPO_ROOT), *args, f"KIND_CLUSTER_NAME={DEFAULT_CLUSTER}"
+            make,
+            "-C",
+            str(REPO_ROOT),
+            *args,
+            f"KIND_CLUSTER_NAME={DEFAULT_CLUSTER}",
+            f"COMPOSE_KUBECONFIG={self.compose_kubeconfig}",
         )
 
     def test_help_lists_every_required_target(self) -> None:

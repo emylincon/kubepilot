@@ -50,40 +50,36 @@ See [ADR 0001](docs/decisions/0001-service-boundaries.md),
 
 ## Quick start
 
-With Docker and Docker Compose v2 installed and running, start the full stack from the repository
-root:
+With Docker running, and Docker Compose v2 and [Kind](https://kind.sigs.k8s.io/) installed, create a
+local cluster and start the full stack from the repository root:
 
 ```bash
-make dev
+make cluster-create && make dev
 ```
 
-Open `http://localhost:3000`, or check the AI service through the proxy from another terminal:
+Open `http://localhost:3000`, or check the cluster connection through the proxy from another
+terminal:
 
 ```bash
-curl http://localhost:3000/api/v1/ai/health
+curl http://localhost:3000/api/v1/cluster
+curl http://localhost:3000/api/v1/k8s/ready
 ```
 
 Every Compose setting has a local default, so no `.env` file is needed. Press `Ctrl+C` to stop the
-stack.
+stack, and run `make cluster-delete` to delete the cluster.
 
-> **Known limitation:** Compose does not give the Kubernetes service any cluster credentials, so
-> that container exits at startup. Run the service on the host instead, as shown below.
+> **Existing Kind clusters:** if you created the cluster before Compose supported cluster access,
+> run `make cluster-delete && make cluster-create` once. This deletes everything in the cluster. See
+> [Kubernetes access](docs/development/local-stack.md#kubernetes-access), which also covers Docker
+> Engine on Linux.
 
-With [Kind](https://kind.sigs.k8s.io/) also installed, manage a local Kubernetes cluster:
-
-```bash
-make cluster-create
-make cluster-status
-make cluster-delete
-```
-
-With Go installed and the cluster running, start the Kubernetes service on the host:
+To run the Kubernetes service on the host instead, with Go installed and the cluster running:
 
 ```bash
 KUBERNETES_CONTEXT=kind-kubepilot make dev-k8s
 ```
 
-Then check the connection from another terminal:
+Then check it directly, because the proxy does not route to it:
 
 ```bash
 curl http://localhost:8080/api/v1/cluster

@@ -77,6 +77,10 @@ The Kubernetes service is the only component that loads cluster credentials, fro
 mounted service account. It returns fixed messages for Kubernetes API errors and logs only the
 mapped error code and status, so upstream error text does not reach clients or request logs.
 
+In Docker Compose, only the `kubernetes-service` container mounts the kubeconfig, read-only. That
+file holds Kind's administrator credentials for the local cluster, so least-privilege RBAC is not
+yet enforced there. See [Kubernetes access](../development/local-stack.md#kubernetes-access).
+
 These invariants must hold as the planned connections are implemented. Most have no code to enforce
 them yet:
 

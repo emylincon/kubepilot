@@ -1,26 +1,32 @@
 # Local Stack Development
 
 Docker Compose defines the three KubePilot components with PostgreSQL behind an Nginx reverse proxy.
-Separate scripts manage a local Kind cluster. No service connects to PostgreSQL yet, and the
-Kubernetes service [cannot reach a cluster from Compose](#kubernetes-access).
+Separate scripts manage a local Kind cluster, which the Kubernetes service
+[connects to from Compose](#kubernetes-access). No service connects to PostgreSQL yet.
 
 ## Prerequisites
 
 - Docker, running, with Docker Compose v2
-- [Kind](https://kind.sigs.k8s.io/), only for the `cluster-*` targets
+- [Kind](https://kind.sigs.k8s.io/), for the local cluster
 - `kubectl`, optional; `make cluster-status` uses it to list nodes
 
 ## Run the stack
 
-From the repository root, build the images and start every container in the foreground:
+From the repository root, create the cluster, then build the images and start every container in the
+foreground:
 
 ```bash
-make dev
+make cluster-create && make dev
 ```
 
-Open `http://localhost:3000`, or check the AI service from another terminal:
+Create the cluster first, because `make dev` needs the kubeconfig that `make cluster-create`
+exports.
+
+Open `http://localhost:3000`, or check the services from another terminal:
 
 ```bash
+curl -i http://localhost:3000/api/v1/cluster
+curl -i http://localhost:3000/api/v1/k8s/ready
 curl -i http://localhost:3000/api/v1/ai/ready
 ```
 
@@ -35,19 +41,62 @@ that volume and all data in it.
 
 ## Kubernetes access
 
-The Kubernetes service needs cluster credentials to start. Compose does not mount a kubeconfig or
-pass `KUBERNETES_MODE`, `KUBECONFIG`, `KUBERNETES_CONTEXT`, `KUBERNETES_REQUEST_TIMEOUT_SECONDS` or
-`CLUSTER_NAME`, so the `kubernetes-service` container exits with a `load kubeconfig` error. The
-proxy can then fail too, because Nginx must resolve every upstream name when it starts.
+`make cluster-create` exports a kubeconfig for the [Kind cluster](#kind-cluster) to
+`.kubepilot/kubeconfig`, and Compose mounts it into the `kubernetes-service` container:
 
-Until Compose supports cluster access, run the service on the host against the
-[Kind cluster](#kind-cluster):
+```text
+kind get kubeconfig
+  -> .kubepilot/kubeconfig             server: https://host.docker.internal:<port>
+  -> /var/run/kubepilot/kubeconfig     read-only mount in kubernetes-service
+  -> Kind API server                   TLS verified
+```
+
+- **Address:** inside a container, `127.0.0.1` is the container itself, so the export replaces it
+  with `host.docker.internal`. Your own `~/.kube/config` keeps the loopback address.
+- **TLS:** `infrastructure/local/kind/cluster-config.yaml` adds `host.docker.internal` to the API
+  server certificate (`certSANs`), so certificate verification stays on.
+- **Permissions:** the directory is `0700`, which keeps other host users out. The file is `0644` so
+  that the container's non-root user (UID `10001`) can read it.
+- **Credentials:** the file holds Kind's administrator credentials for the local cluster. Git
+  ignores `.kubepilot/`; never commit or share the file. `make cluster-delete` removes it.
+
+### Existing Kind clusters
+
+A cluster created before `host.docker.internal` was added to `certSANs` fails TLS verification from
+Compose. Recreate it once, which deletes everything in the cluster:
+
+```bash
+make cluster-delete && make cluster-create
+```
+
+Running `make cluster-create` alone refreshes the kubeconfig but does not change the certificate.
+Restart the stack after recreating a cluster, because the service reads the kubeconfig only at
+startup.
+
+### When the cluster is unavailable
+
+The proxy, frontend and AI service keep working in each case.
+
+| Condition                                              | `kubernetes-service`                            | Kubernetes routes through the proxy     |
+| ------------------------------------------------------ | ----------------------------------------------- | --------------------------------------- |
+| Kubeconfig missing or invalid, or context not in it    | Exits at startup with a `load kubeconfig` error | 502 from the proxy                      |
+| Cluster stopped, unreachable or failing TLS validation | Starts, and recovers when the cluster responds  | 503 or 504 from the service; health 200 |
+
+### Run the service on the host
+
+To work without the container, or if it cannot reach the cluster, run the service on the host:
 
 ```bash
 KUBERNETES_CONTEXT=kind-kubepilot make dev-k8s
 ```
 
-It listens on `http://localhost:8080`. The Compose proxy does not route to it.
+It uses your default kubeconfig and listens on `http://localhost:8080`. The Compose proxy does not
+route to it.
+
+**Docker Engine on Linux:** Kind publishes the API server on the host's `127.0.0.1` by default,
+while `host.docker.internal` resolves to the Docker bridge address. The container therefore cannot
+normally reach the cluster. Use the host-run option. Docker Desktop forwards `host.docker.internal`
+to the host's loopback address, so it is not affected.
 
 ## Containers
 
@@ -77,6 +126,9 @@ The proxy and the three application images run as non-root users.
 When the AI service gains a new top-level resource, add a matching `location` block. Otherwise its
 requests go to the Kubernetes service.
 
+The proxy looks up `kubernetes-service` through Docker's DNS at request time and caches the result
+for 10 seconds. It can therefore start, and serve the other routes, while that service is down.
+
 ## Configuration
 
 Compose has a default for every variable it uses and reads `.env` from the repository root if the
@@ -88,10 +140,17 @@ cp .env.example .env
 
 Take care with these values:
 
-- **Hostnames:** `.env.example` targets services run directly on the host. Inside a container,
-  `localhost` is the container itself. When using `.env` with Compose, remove `DATABASE_URL` and
-  `OLLAMA_BASE_URL` to use the Compose defaults, or set their hosts to `postgres` and
-  `host.docker.internal`.
+- **Hostnames:** `DATABASE_URL` and `OLLAMA_BASE_URL` apply only to services run directly on the
+  host. Compose builds its own database URL from the `POSTGRES_*` values and reads
+  `COMPOSE_OLLAMA_BASE_URL` for Ollama.
+- **Kubernetes:** Compose passes `KUBERNETES_CONTEXT` (default `kind-kubepilot`), `CLUSTER_NAME`
+  (default `Local Kind`) and `KUBERNETES_REQUEST_TIMEOUT_SECONDS` (default `5`). It always sets
+  `KUBECONFIG` to the mounted file and ignores your own value, so keep `KUBERNETES_MODE` at
+  `kubeconfig`.
+- **Kubeconfig path:** `COMPOSE_KUBECONFIG` changes the exported and mounted file. Relative paths
+  start at the repository root. The Kind scripts do not load `.env`, so also set it in the shell
+  when you run `make cluster-create` and `make cluster-delete`. Never point it at `~/.kube/config`:
+  the scripts overwrite and delete the file, and set its directory to `0700`.
 - **Service ports:** keep `K8S_SERVICE_PORT` at `8080` and `AI_SERVICE_PORT` at `8082`. The proxy
   configuration uses these ports directly.
 - **Database credentials:** if you change a `POSTGRES_*` value, update `DATABASE_URL` to match.
@@ -110,18 +169,21 @@ make cluster-delete
 ```
 
 - `cluster-create` creates one control-plane node and one worker from
-  `infrastructure/local/kind/cluster-config.yaml`. It does nothing if the cluster already exists.
+  `infrastructure/local/kind/cluster-config.yaml`, then exports the
+  [kubeconfig for Compose](#kubernetes-access). If the cluster already exists, it only refreshes the
+  kubeconfig.
 - `cluster-status` lists the nodes when `kubectl` is installed. It fails if the cluster does not
   exist.
-- `cluster-delete` deletes the cluster. It does nothing if the cluster does not exist.
-
-To connect the Kubernetes service to this cluster, see [Kubernetes access](#kubernetes-access).
+- `cluster-delete` deletes the cluster and the exported kubeconfig. It does nothing if the cluster
+  does not exist.
 
 The cluster is named `kubepilot` and its `kubectl` context is `kind-kubepilot`. The scripts do not
-load `.env`. To use another name, set the variable for each command:
+load `.env`. To use another name, set the variable for each command, and select the matching context
+when you start the stack:
 
 ```bash
 KIND_CLUSTER_NAME=my-cluster make cluster-create
+KUBERNETES_CONTEXT=kind-my-cluster make dev
 ```
 
 ## Test and validate
@@ -153,8 +215,25 @@ docker compose build
 
 - **Cannot connect to the Docker API:** start Docker. The Kind scripts also need it, and
   `cluster-status` reports the cluster as missing when Docker is stopped.
-- **`kubernetes-service` exits, or the proxy reports `host not found in upstream`:** the service has
-  no cluster credentials. See [Kubernetes access](#kubernetes-access).
+- **`kubernetes-service` exits with `load kubeconfig`:** run
+  `docker compose logs kubernetes-service` to see the cause. If the context does not exist, set
+  `KUBERNETES_CONTEXT` to match the cluster. If the kubeconfig is missing, run
+  `make cluster-create`, then `make dev`.
+- **`.kubepilot/kubeconfig` is a directory:** Docker can create an empty directory when `make dev`
+  runs before the kubeconfig exists. `make cluster-create` replaces an empty directory
+  automatically; manual removal is needed only if it is non-empty or owned by root (possible on
+  Linux).
+
+  ```bash
+  docker compose down
+  rm -rf .kubepilot/kubeconfig
+  make cluster-create && make dev
+  ```
+
+- **`/api/v1/cluster` returns 503 or 504:** the service is running but cannot reach the cluster. Run
+  `make cluster-status`. If the cluster is healthy, it may need to be
+  [recreated once](#existing-kind-clusters). On Linux, see
+  [Run the service on the host](#run-the-service-on-the-host).
 - **Port 3000 is in use:** run `PROXY_PORT=3001 make dev` and open that port instead.
 - **Port 5432 is in use:** stop the other PostgreSQL server. This port is not configurable.
 - **The proxy returns 502:** the target service is not accepting connections. Check

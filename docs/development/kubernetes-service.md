@@ -49,8 +49,8 @@ curl -i http://localhost:8080/api/v1/cluster
 curl -i http://localhost:8080/api/v1/clusters
 ```
 
-The Docker Compose stack does not give the service cluster credentials yet. See
-[Kubernetes access](local-stack.md#kubernetes-access) before running it in a container.
+`make dev` runs the service in Docker Compose instead, with a kubeconfig that `make cluster-create`
+exports for the container. See [Kubernetes access](local-stack.md#kubernetes-access).
 
 ## Configuration
 
