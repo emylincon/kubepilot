@@ -2,7 +2,9 @@
 
 The Go service in `services/kubernetes-service/` owns all Kubernetes, Prometheus and Loki access
 (see [ADR 0001](../decisions/0001-service-boundaries.md)). It currently connects to one Kubernetes
-cluster and serves health, readiness and cluster metadata. Prometheus and Loki access is planned.
+cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness and
+cluster metadata. No endpoint returns the cached resources yet. Prometheus and Loki access is
+planned.
 
 ## Prerequisites
 
@@ -23,7 +25,8 @@ KUBERNETES_CONTEXT=kind-kubepilot make dev-k8s
 ```
 
 The service exits at startup if it cannot load a kubeconfig. If the configuration loads but the
-cluster is unreachable, the service starts and reports not ready until the cluster responds.
+cluster is unreachable, the service starts and reports not ready until the cluster responds and the
+[informer caches](#informer-caches) sync.
 
 The service reads environment variables only; it does not load `.env` itself. To customise the
 configuration, run this from the repository root and edit `.env` before starting the service:
@@ -65,6 +68,7 @@ exports for the container. See [Kubernetes access](local-stack.md#kubernetes-acc
 | `KUBECONFIG`                         | Unset        | Path to one kubeconfig file; `kubeconfig` mode only |
 | `KUBERNETES_CONTEXT`                 | Unset        | Context name; `kubeconfig` mode only                |
 | `KUBERNETES_REQUEST_TIMEOUT_SECONDS` | `5`          | 1 to 60                                             |
+| `KUBERNETES_INFORMER_RESYNC_SECONDS` | `300`        | 0 to 86400; `0` disables periodic resync            |
 | `HTTP_READ_HEADER_TIMEOUT_SECONDS`   | `5`          | 1 to 3600, at most `HTTP_READ_TIMEOUT_SECONDS`      |
 | `HTTP_READ_TIMEOUT_SECONDS`          | `15`         | 1 to 3600                                           |
 | `HTTP_WRITE_TIMEOUT_SECONDS`         | `20`         | 1 to 3600                                           |
@@ -89,8 +93,42 @@ not read them yet.
 - **`incluster`:** uses the Pod's mounted service account. It never falls back to a kubeconfig, and
   startup fails if `KUBECONFIG` or `KUBERNETES_CONTEXT` is set.
 
-The service currently calls only the Kubernetes `/version` endpoint, which default Kubernetes RBAC
-lets every client read. A successful check therefore does not prove access to other resources.
+The credentials need these cluster-wide, read-only permissions:
+
+| API group   | Resources                 | Verbs           |
+| ----------- | ------------------------- | --------------- |
+| Core (`""`) | `pods`, `nodes`, `events` | `list`, `watch` |
+| `apps`      | `deployments`             | `list`, `watch` |
+
+If access to any of the four resources is denied, its cache cannot sync and the service stays not
+ready. Metadata and readiness checks also call `/version`, which default Kubernetes RBAC lets every
+client read. The repository does not include RBAC manifests yet.
+
+## Informer caches
+
+`internal/watchers/` runs one shared informer each for Pods, Deployments, Nodes and Events, across
+all namespaces. Each informer loads the existing objects, then watches for changes. Go code reads
+the caches through the `Manager` listers: `Pods()`, `Deployments()`, `Nodes()` and `Events()`. Treat
+the returned objects as read-only, because they are shared with the cache.
+
+- **Startup:** informers start after the HTTP listener binds and sync in the background. The service
+  does not wait for them before serving; `/api/v1/ready` returns 503 until all four have synced.
+- **Reconnects:** `client-go` retries failed lists and watches with backoff. Once synced, the caches
+  stay synced and keep their last known contents during a disconnect, so they can be stale.
+  Readiness fails in that period because the `/version` check fails, and recovers when the API
+  responds.
+- **Resync:** `KUBERNETES_INFORMER_RESYNC_SECONDS` sets how often informers replay cached objects to
+  their event handlers. It does not fetch from the Kubernetes API again. No handlers are registered
+  yet, so the setting currently has no visible effect.
+- **Watch streams:** informers use a dedicated watch clientset (`WatchClientset`) with no
+  per-request HTTP timeout so long-lived watch streams are not cut off by
+  `KUBERNETES_REQUEST_TIMEOUT_SECONDS`.
+- **Shutdown:** see [Graceful shutdown](#graceful-shutdown).
+
+If the service stays not ready, look for `kubernetes informer watch error` in the logs. Its
+`resource` field names the affected informer, and `error_code` uses the
+[codes below](#kubernetes-api-errors). For example, `kubernetes_forbidden` means that a permission
+is missing. The readiness check itself does not log that caches are unsynced.
 
 ## HTTP behaviour
 
@@ -98,9 +136,10 @@ The [OpenAPI specification](../../contracts/openapi/kubernetes-service.yaml) is 
 for endpoints and response formats.
 
 - `/api/v1/health` returns 200 while the process can serve HTTP. Use it for liveness probes.
-- `/api/v1/ready` returns 200 only when the service is serving and the Kubernetes API responds. It
-  returns 503 while the service is starting or draining, or when the Kubernetes check fails. Use it
-  for readiness probes, with a probe timeout longer than `KUBERNETES_REQUEST_TIMEOUT_SECONDS`.
+- `/api/v1/ready` returns 200 only when the service is serving, all informer caches have completed
+  their initial sync and the Kubernetes API responds. It returns 503 otherwise, including while the
+  service is starting or draining. Use it for readiness probes, with a probe timeout longer than
+  `KUBERNETES_REQUEST_TIMEOUT_SECONDS`.
 - `/api/v1/cluster` returns the configured cluster's ID, name, Kubernetes version, status and the
   current time. `/api/v1/clusters` returns the same object in a `clusters` array.
 - Send `X-Request-ID` to correlate a request with its logs. The service returns the ID it used, and
@@ -131,12 +170,13 @@ errors are not returned or logged.
 
 On `SIGINT` or `SIGTERM`, the service:
 
-1. Reports not ready, but keeps serving for `HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS` so that load
+1. Signals the informers to stop. Their caches stay readable but no longer update.
+2. Reports not ready, but keeps serving for `HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS` so that load
    balancers can stop sending traffic.
-2. Stops accepting connections and waits up to `HTTP_SHUTDOWN_TIMEOUT_SECONDS` for in-flight
-   requests.
-3. Exits with code 0, or closes the remaining connections and exits with code 1 if the timeout
-   expires.
+3. Stops accepting connections and waits up to `HTTP_SHUTDOWN_TIMEOUT_SECONDS` for in-flight
+   requests. If the timeout expires, it closes the remaining connections.
+4. Waits for all informer goroutines to exit.
+5. Exits with code 0, or with code 1 if the timeout expired.
 
 A second signal stops the process immediately. In Kubernetes, the two settings must total less than
 the Pod's `terminationGracePeriodSeconds`. Locally, set the drain delay to `0` for a faster stop.

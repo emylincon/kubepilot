@@ -146,7 +146,8 @@ Take care with these values:
 - **Kubernetes:** Compose passes `KUBERNETES_CONTEXT` (default `kind-kubepilot`), `CLUSTER_NAME`
   (default `Local Kind`) and `KUBERNETES_REQUEST_TIMEOUT_SECONDS` (default `5`). It always sets
   `KUBECONFIG` to the mounted file and ignores your own value, so keep `KUBERNETES_MODE` at
-  `kubeconfig`.
+  `kubeconfig`. Compose does not pass `KUBERNETES_INFORMER_RESYNC_SECONDS`, so the container uses
+  the default of `300`.
 - **Kubeconfig path:** `COMPOSE_KUBECONFIG` changes the exported and mounted file. Relative paths
   start at the repository root. The Kind scripts do not load `.env`, so also set it in the shell
   when you run `make cluster-create` and `make cluster-delete`. Never point it at `~/.kube/config`:
@@ -234,6 +235,9 @@ docker compose build
   `make cluster-status`. If the cluster is healthy, it may need to be
   [recreated once](#existing-kind-clusters). On Linux, see
   [Run the service on the host](#run-the-service-on-the-host).
+- **`/api/v1/k8s/ready` returns 503 but `/api/v1/cluster` returns 200:** the informer caches have
+  not synced, or the service is shutting down. See
+  [Informer caches](kubernetes-service.md#informer-caches).
 - **Port 3000 is in use:** run `PROXY_PORT=3001 make dev` and open that port instead.
 - **Port 5432 is in use:** stop the other PostgreSQL server. This port is not configurable.
 - **The proxy returns 502:** the target service is not accepting connections. Check

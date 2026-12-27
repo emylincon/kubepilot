@@ -5,17 +5,18 @@ independently deployable application components behind a thin Nginx reverse prox
 
 > **Current status (Phase 1 in progress):** The Go Kubernetes service connects to one Kubernetes
 > cluster and implements `GET /api/v1/health`, `GET /api/v1/ready`, `GET /api/v1/cluster`, and
-> `GET /api/v1/clusters`. The Python AI service is a scaffold that implements health and readiness
-> only. The React frontend is a layout shell that makes no API calls. PostgreSQL (`pgvector`) runs
-> in Docker Compose, but `database/migrations/` does not exist yet and no service connects to
-> PostgreSQL, Prometheus, Loki, or an LLM provider.
+> `GET /api/v1/clusters`. It also caches Pods, Deployments, Nodes, and Events through informers, but
+> no endpoint returns them yet. The Python AI service is a scaffold that implements health and
+> readiness only. The React frontend is a layout shell that makes no API calls. PostgreSQL
+> (`pgvector`) runs in Docker Compose, but `database/migrations/` does not exist yet and no service
+> connects to PostgreSQL, Prometheus, Loki, or an LLM provider.
 
 ## Documents in this section
 
 - [Service Boundaries](service-boundaries.md): component responsibilities, prohibitions, trust
   boundaries, and database table ownership.
-- [Data Flows](data-flows.md): request and streaming flows for cluster metadata, resource queries,
-  AI investigations, and human-approved remediation.
+- [Data Flows](data-flows.md): request and streaming flows for cluster metadata, readiness, informer
+  caches, resource queries, AI investigations, and human-approved remediation.
 
 Related references:
 
@@ -65,8 +66,7 @@ flowchart LR
   ai -.->|"SQL (owned tables)"| db
   k8s -.->|"SQL (owned tables)"| db
 
-  k8s -->|"client-go: GET /version<br/>(mounted kubeconfig, TLS)"| cluster
-  k8s -.->|"informers"| cluster
+  k8s -->|"client-go: GET /version, informer list/watch<br/>(mounted kubeconfig, TLS)"| cluster
   k8s -.->|"HTTP API"| prom
   k8s -.->|"HTTP API"| loki
   ai -.->|"HTTPS / HTTP"| llm

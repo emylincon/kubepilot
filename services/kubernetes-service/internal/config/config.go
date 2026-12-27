@@ -30,6 +30,7 @@ const (
 	defaultShutdownDrainDelaySeconds       = 5
 	defaultShutdownTimeoutSeconds          = 20
 	defaultKubernetesRequestTimeoutSeconds = 5
+	defaultKubernetesInformerResyncSeconds = 300
 
 	minPort = 1
 	maxPort = 65535
@@ -37,6 +38,7 @@ const (
 	// maxTimeoutSeconds also keeps conversions to time.Duration from overflowing.
 	maxTimeoutSeconds                  = 3600
 	maxKubernetesRequestTimeoutSeconds = 60
+	maxKubernetesInformerResyncSeconds = 86400
 
 	// KubernetesModeKubeconfig connects using a kubeconfig file or default loading rules.
 	KubernetesModeKubeconfig = "kubeconfig"
@@ -55,6 +57,7 @@ type Config struct {
 	KubeconfigPath                  string
 	KubernetesContext               string
 	KubernetesRequestTimeoutSeconds int
+	KubernetesInformerResyncSeconds int
 	ReadHeaderTimeoutSeconds        int
 	ReadTimeoutSeconds              int
 	WriteTimeoutSeconds             int
@@ -86,6 +89,7 @@ func Load(lookup LookupFunc) (Config, error) {
 		KubeconfigPath:                  env.optionalText("KUBECONFIG"),
 		KubernetesContext:               env.optionalText("KUBERNETES_CONTEXT"),
 		KubernetesRequestTimeoutSeconds: env.integer("KUBERNETES_REQUEST_TIMEOUT_SECONDS", defaultKubernetesRequestTimeoutSeconds, 1, maxKubernetesRequestTimeoutSeconds),
+		KubernetesInformerResyncSeconds: env.integer("KUBERNETES_INFORMER_RESYNC_SECONDS", defaultKubernetesInformerResyncSeconds, 0, maxKubernetesInformerResyncSeconds),
 		ReadHeaderTimeoutSeconds:        env.integer("HTTP_READ_HEADER_TIMEOUT_SECONDS", defaultReadHeaderTimeoutSeconds, 1, maxTimeoutSeconds),
 		ReadTimeoutSeconds:              env.integer("HTTP_READ_TIMEOUT_SECONDS", defaultReadTimeoutSeconds, 1, maxTimeoutSeconds),
 		WriteTimeoutSeconds:             env.integer("HTTP_WRITE_TIMEOUT_SECONDS", defaultWriteTimeoutSeconds, 1, maxTimeoutSeconds),
@@ -160,6 +164,12 @@ func (c Config) ShutdownTimeout() time.Duration {
 // KubernetesRequestTimeout returns the configured per-request timeout for Kubernetes API calls.
 func (c Config) KubernetesRequestTimeout() time.Duration {
 	return time.Duration(c.KubernetesRequestTimeoutSeconds) * time.Second
+}
+
+// KubernetesInformerResync returns the configured resync period for Kubernetes informers.
+// A zero duration disables periodic resyncs.
+func (c Config) KubernetesInformerResync() time.Duration {
+	return time.Duration(c.KubernetesInformerResyncSeconds) * time.Second
 }
 
 // envReader reads typed variables and accumulates errors so they can be reported together.

@@ -122,6 +122,8 @@ func TestLoadAcceptsBoundaryValues(t *testing.T) {
 		{"maximum idle timeout", "HTTP_IDLE_TIMEOUT_SECONDS", "3600"},
 		{"minimum Kubernetes timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "1"},
 		{"Kubernetes timeout below default write timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "19"},
+		{"informer resync disabled", "KUBERNETES_INFORMER_RESYNC_SECONDS", "0"},
+		{"maximum informer resync", "KUBERNETES_INFORMER_RESYNC_SECONDS", "86400"},
 		{"no drain delay", "HTTP_SHUTDOWN_DRAIN_DELAY_SECONDS", "0"},
 		{"shutdown timeout equal to write timeout", "HTTP_SHUTDOWN_TIMEOUT_SECONDS", "20"},
 	}
@@ -170,6 +172,10 @@ func TestLoadValidationErrors(t *testing.T) {
 		{"zero Kubernetes timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "0", "must be between"},
 		{"Kubernetes timeout above max", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "61", "must be between"},
 		{"non-integer Kubernetes timeout", "KUBERNETES_REQUEST_TIMEOUT_SECONDS", "5s", "must be an integer"},
+		{"negative informer resync", "KUBERNETES_INFORMER_RESYNC_SECONDS", "-1", "must be between"},
+		{"informer resync above max", "KUBERNETES_INFORMER_RESYNC_SECONDS", "86401", "must be between"},
+		{"non-integer informer resync", "KUBERNETES_INFORMER_RESYNC_SECONDS", "5m", "must be an integer"},
+		{"blank informer resync", "KUBERNETES_INFORMER_RESYNC_SECONDS", " ", "must not be empty"},
 	}
 
 	for _, tc := range tests {
@@ -234,6 +240,39 @@ func TestLoadKubernetesCustomValues(t *testing.T) {
 	}
 	if cfg.KubernetesRequestTimeout() != 12*time.Second {
 		t.Errorf("expected 12s Kubernetes request timeout, got %v", cfg.KubernetesRequestTimeout())
+	}
+}
+
+func TestLoadKubernetesInformerResync(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		env         map[string]string
+		wantSeconds int
+		want        time.Duration
+	}{
+		{"default", map[string]string{}, 300, 5 * time.Minute},
+		{"disabled", map[string]string{"KUBERNETES_INFORMER_RESYNC_SECONDS": "0"}, 0, 0},
+		{"custom", map[string]string{"KUBERNETES_INFORMER_RESYNC_SECONDS": " 45 "}, 45, 45 * time.Second},
+		{"maximum", map[string]string{"KUBERNETES_INFORMER_RESYNC_SECONDS": "86400"}, 86400, 24 * time.Hour},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := config.Load(mapLookup(tc.env))
+			if err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+			if cfg.KubernetesInformerResyncSeconds != tc.wantSeconds {
+				t.Errorf("expected %d resync seconds, got %d", tc.wantSeconds, cfg.KubernetesInformerResyncSeconds)
+			}
+			if got := cfg.KubernetesInformerResync(); got != tc.want {
+				t.Errorf("expected resync period %v, got %v", tc.want, got)
+			}
+		})
 	}
 }
 

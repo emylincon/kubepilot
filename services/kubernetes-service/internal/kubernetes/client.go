@@ -17,16 +17,32 @@ import (
 
 // Client wraps a client-go clientset with bounded timeouts for Kubernetes API operations.
 type Client struct {
-	clientset clientgo.Interface
-	timeout   time.Duration
+	clientset      clientgo.Interface
+	watchClientset clientgo.Interface
+	timeout        time.Duration
 }
 
 // NewClient constructs a Client using the provided clientset and per-request timeout.
 func NewClient(clientset clientgo.Interface, timeout time.Duration) *Client {
 	return &Client{
-		clientset: clientset,
-		timeout:   timeout,
+		clientset:      clientset,
+		watchClientset: clientset,
+		timeout:        timeout,
 	}
+}
+
+// Clientset returns the underlying client-go Interface with per-request timeouts applied.
+func (c *Client) Clientset() clientgo.Interface {
+	return c.clientset
+}
+
+// WatchClientset returns a client-go Interface without a per-request HTTP timeout,
+// suitable for long-lived SharedInformerFactory list/watch streams.
+func (c *Client) WatchClientset() clientgo.Interface {
+	if c.watchClientset != nil {
+		return c.watchClientset
+	}
+	return c.clientset
 }
 
 // NewClientFromConfig builds a client-go clientset according to cfg.KubernetesMode.
@@ -38,6 +54,9 @@ func NewClientFromConfig(cfg config.Config) (*Client, error) {
 		return nil, err
 	}
 
+	watchRestCfg := rest.CopyConfig(restCfg)
+	watchRestCfg.Timeout = 0
+
 	timeout := cfg.KubernetesRequestTimeout()
 	if timeout > 0 {
 		restCfg.Timeout = timeout
@@ -48,7 +67,14 @@ func NewClientFromConfig(cfg config.Config) (*Client, error) {
 		return nil, fmt.Errorf("create kubernetes clientset: %w", err)
 	}
 
-	return NewClient(clientset, timeout), nil
+	watchClientset, err := clientgo.NewForConfig(watchRestCfg)
+	if err != nil {
+		return nil, fmt.Errorf("create kubernetes watch clientset: %w", err)
+	}
+
+	client := NewClient(clientset, timeout)
+	client.watchClientset = watchClientset
+	return client, nil
 }
 
 func buildRESTConfig(cfg config.Config) (*rest.Config, error) {

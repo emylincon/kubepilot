@@ -47,12 +47,18 @@ type KubernetesHealthChecker interface {
 	CheckHealth(ctx context.Context) error
 }
 
-// KubernetesReadiness reports ready only when both the service is accepting traffic
-// and the Kubernetes API is reachable.
+// CacheSyncer reports whether the informer caches have completed their initial sync.
+type CacheSyncer interface {
+	HasSynced() bool
+}
+
+// KubernetesReadiness reports ready only when the service is accepting traffic,
+// any configured informer caches have synced, and the Kubernetes API is reachable.
 type KubernetesReadiness struct {
-	serving ReadinessChecker
-	client  KubernetesHealthChecker
-	logger  *slog.Logger
+	serving     ReadinessChecker
+	client      KubernetesHealthChecker
+	cacheSyncer CacheSyncer
+	logger      *slog.Logger
 }
 
 // NewKubernetesReadiness constructs a KubernetesReadiness checker.
@@ -63,13 +69,19 @@ func NewKubernetesReadiness(serving ReadinessChecker, client KubernetesHealthChe
 	}
 }
 
+// WithCacheSyncer requires the given informer cache syncer to report synced before ready.
+func (r *KubernetesReadiness) WithCacheSyncer(syncer CacheSyncer) *KubernetesReadiness {
+	r.cacheSyncer = syncer
+	return r
+}
+
 // WithLogger attaches a structured logger used to record safe readiness failure reasons.
 func (r *KubernetesReadiness) WithLogger(logger *slog.Logger) *KubernetesReadiness {
 	r.logger = logger
 	return r
 }
 
-// IsReady returns true when the service is serving traffic and Kubernetes is reachable.
+// IsReady returns true when the service is serving traffic, Kubernetes is reachable, and caches are synced.
 func (r *KubernetesReadiness) IsReady(ctx context.Context) bool {
 	if r.serving == nil || !r.serving.IsReady(ctx) {
 		return false
@@ -86,6 +98,17 @@ func (r *KubernetesReadiness) IsReady(ctx context.Context) bool {
 				slog.String("request_id", middleware.RequestIDFromContext(ctx)),
 				slog.String("error_code", code),
 				slog.String("reason", kubernetes.ErrorReason(err)),
+			)
+		}
+		return false
+	}
+	if r.cacheSyncer != nil && !r.cacheSyncer.HasSynced() {
+		if r.logger != nil {
+			r.logger.WarnContext(
+				ctx,
+				"kubernetes informer caches not synced",
+				slog.String("request_id", middleware.RequestIDFromContext(ctx)),
+				slog.String("reason", "caches_not_synced"),
 			)
 		}
 		return false
