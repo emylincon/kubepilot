@@ -94,7 +94,7 @@ func namespaceName(namespace models.Namespace) string { return namespace.Name }
 func TestListNamespaces_EmptyClusterReturnsNonNilItems(t *testing.T) {
 	t.Parallel()
 
-	service := resources.NewNamespaceService(fake.NewClientset(), testClusterID, testTimeout)
+	service := resources.NewNamespaceService(fake.NewClientset().CoreV1().Namespaces(), testClusterID, testTimeout)
 
 	resp, err := service.ListNamespaces(t.Context(), listQuery(t, "", 50))
 	if err != nil {
@@ -123,7 +123,7 @@ func TestListNamespaces_NormalisesAndSortsByName(t *testing.T) {
 	clientset.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, &corev1.NamespaceList{Items: []corev1.Namespace{*payments, *legacy}}, nil
 	})
-	service := resources.NewNamespaceService(clientset, testClusterID, testTimeout)
+	service := resources.NewNamespaceService(clientset.CoreV1().Namespaces(), testClusterID, testTimeout)
 
 	resp, err := service.ListNamespaces(t.Context(), listQuery(t, "", 50))
 	if err != nil {
@@ -173,7 +173,7 @@ func TestListNamespaces_FiltersByLabelSelector(t *testing.T) {
 				newNamespace("payments", map[string]string{"env": "prod"}),
 				newNamespace("billing", map[string]string{"env": "prod"}),
 				newNamespace("unlabelled", nil),
-			), testClusterID, testTimeout)
+			).CoreV1().Namespaces(), testClusterID, testTimeout)
 
 			got := collectPages(t, listQuery(t, tc.selector, 50), service.ListNamespaces, namespaceName)
 			if !reflect.DeepEqual(got, tc.want) {
@@ -192,7 +192,7 @@ func TestListNamespaces_PaginatesInNameOrder(t *testing.T) {
 		newNamespace("d", nil),
 		newNamespace("a", nil),
 		newNamespace("c", nil),
-	), testClusterID, testTimeout)
+	).CoreV1().Namespaces(), testClusterID, testTimeout)
 
 	got := collectPages(t, listQuery(t, "", 2), service.ListNamespaces, namespaceName)
 	want := [][]string{{"a", "b"}, {"c", "d"}, {"e"}}
@@ -223,7 +223,7 @@ func TestListNamespaces_PreservesKubernetesErrors(t *testing.T) {
 			clientset.PrependReactor("list", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
 				return true, nil, tc.err
 			})
-			service := resources.NewNamespaceService(clientset, testClusterID, testTimeout)
+			service := resources.NewNamespaceService(clientset.CoreV1().Namespaces(), testClusterID, testTimeout)
 
 			_, err := service.ListNamespaces(t.Context(), listQuery(t, "", 50))
 			if !tc.matches(err) {
@@ -259,7 +259,7 @@ func newUnresponsiveClientset(t *testing.T) clientgo.Interface {
 func TestListNamespaces_BoundsUnresponsiveServer(t *testing.T) {
 	t.Parallel()
 
-	service := resources.NewNamespaceService(newUnresponsiveClientset(t), testClusterID, 50*time.Millisecond)
+	service := resources.NewNamespaceService(newUnresponsiveClientset(t).CoreV1().Namespaces(), testClusterID, 50*time.Millisecond)
 	// The parent deadline only stops a hung test; the service timeout must expire first.
 	ctx, cancel := context.WithTimeout(t.Context(), testTimeout)
 	defer cancel()
@@ -276,7 +276,7 @@ func TestListNamespaces_BoundsUnresponsiveServer(t *testing.T) {
 func TestListNamespaces_StopsWhenCallerCancels(t *testing.T) {
 	t.Parallel()
 
-	service := resources.NewNamespaceService(newUnresponsiveClientset(t), testClusterID, testTimeout)
+	service := resources.NewNamespaceService(newUnresponsiveClientset(t).CoreV1().Namespaces(), testClusterID, testTimeout)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 

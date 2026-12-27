@@ -57,3 +57,8 @@ cache.
 - The cursor does not record the filters it was issued for, so clients must keep them unchanged
   between pages.
 - Clients that want a total item count cannot read it from the pagination envelope.
+- `/api/v1/namespaces` lists namespaces directly from the Kubernetes API server without an upstream
+  `ListOptions.Limit` before sorting and paginating; the call is bounded by the per-request timeout
+  and response page size, which is acceptable at typical cluster namespace counts. If a future
+  deployment needs to support very large namespace counts or higher request volume, moving
+  namespaces to an informer cache avoids changing the HTTP contract.

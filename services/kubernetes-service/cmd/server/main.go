@@ -57,7 +57,9 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 		WithCacheSyncer(watcherManager).
 		WithLogger(logger)
 	clusterHandler := api.NewClusterHandler(logger, cfg.ClusterID, cfg.ClusterName, k8sClient)
-	namespaceService := resources.NewNamespaceService(k8sClient.Clientset(), cfg.ClusterID, cfg.KubernetesRequestTimeout())
+	namespaceService := resources.NewNamespaceService(
+		k8sClient.Clientset().CoreV1().Namespaces(), cfg.ClusterID, cfg.KubernetesRequestTimeout(),
+	)
 	namespaceHandler := api.NewNamespaceHandler(logger, namespaceService)
 	nodeService := resources.NewNodeService(watcherManager.Nodes(), watcherManager, cfg.ClusterID)
 	nodeHandler := api.NewNodeHandler(logger, nodeService)

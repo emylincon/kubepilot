@@ -11,22 +11,27 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	clientgo "k8s.io/client-go/kubernetes"
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 )
 
+// NamespaceClient lists namespaces from the Kubernetes API. It is limited to listing so that
+// NamespaceService cannot reach other resources or write operations.
+type NamespaceClient interface {
+	List(ctx context.Context, opts metav1.ListOptions) (*corev1.NamespaceList, error)
+}
+
 // NamespaceService retrieves and normalises Kubernetes namespaces from the API server.
 type NamespaceService struct {
-	clientset clientgo.Interface
+	client    NamespaceClient
 	clusterID string
 	timeout   time.Duration
 }
 
-// NewNamespaceService constructs a NamespaceService with the given clientset, cluster ID, and timeout.
-func NewNamespaceService(clientset clientgo.Interface, clusterID string, timeout time.Duration) *NamespaceService {
+// NewNamespaceService constructs a NamespaceService with the given client, cluster ID, and timeout.
+func NewNamespaceService(client NamespaceClient, clusterID string, timeout time.Duration) *NamespaceService {
 	return &NamespaceService{
-		clientset: clientset,
+		client:    client,
 		clusterID: clusterID,
 		timeout:   timeout,
 	}
@@ -46,7 +51,7 @@ func (s *NamespaceService) ListNamespaces(ctx context.Context, query models.List
 		opts.LabelSelector = query.LabelSelector.String()
 	}
 
-	list, err := s.clientset.CoreV1().Namespaces().List(ctx, opts)
+	list, err := s.client.List(ctx, opts)
 	if err != nil {
 		return models.ListResponse[models.Namespace]{}, fmt.Errorf("list namespaces: %w", err)
 	}
