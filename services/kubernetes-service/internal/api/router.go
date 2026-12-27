@@ -8,14 +8,23 @@ import (
 )
 
 const (
-	healthPath   = "/api/v1/health"
-	readyPath    = "/api/v1/ready"
-	clusterPath  = "/api/v1/cluster"
-	clustersPath = "/api/v1/clusters"
+	healthPath     = "/api/v1/health"
+	readyPath      = "/api/v1/ready"
+	clusterPath    = "/api/v1/cluster"
+	clustersPath   = "/api/v1/clusters"
+	namespacesPath = "/api/v1/namespaces"
+	nodesPath      = "/api/v1/nodes"
 )
 
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
-func NewRouter(logger *slog.Logger, clusterID string, readiness ReadinessChecker, clusterHandler *ClusterHandler) http.Handler {
+func NewRouter(
+	logger *slog.Logger,
+	clusterID string,
+	readiness ReadinessChecker,
+	clusterHandler *ClusterHandler,
+	namespaceHandler *NamespaceHandler,
+	nodeHandler *NodeHandler,
+) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
 
@@ -24,6 +33,12 @@ func NewRouter(logger *slog.Logger, clusterID string, readiness ReadinessChecker
 	if clusterHandler != nil {
 		mux.HandleFunc("GET "+clusterPath, clusterHandler.GetCluster)
 		mux.HandleFunc("GET "+clustersPath, clusterHandler.ListClusters)
+	}
+	if namespaceHandler != nil {
+		mux.HandleFunc("GET "+namespacesPath, namespaceHandler.ListNamespaces)
+	}
+	if nodeHandler != nil {
+		mux.HandleFunc("GET "+nodesPath, nodeHandler.ListNodes)
 	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {

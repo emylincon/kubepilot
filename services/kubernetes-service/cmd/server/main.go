@@ -15,6 +15,7 @@ import (
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/api"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/config"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
+	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/resources"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/watchers"
 )
 
@@ -56,8 +57,12 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 		WithCacheSyncer(watcherManager).
 		WithLogger(logger)
 	clusterHandler := api.NewClusterHandler(logger, cfg.ClusterID, cfg.ClusterName, k8sClient)
+	namespaceService := resources.NewNamespaceService(k8sClient.Clientset(), cfg.ClusterID, cfg.KubernetesRequestTimeout())
+	namespaceHandler := api.NewNamespaceHandler(logger, namespaceService)
+	nodeService := resources.NewNodeService(watcherManager.Nodes(), watcherManager, cfg.ClusterID)
+	nodeHandler := api.NewNodeHandler(logger, nodeService)
 	server := &http.Server{
-		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler),
+		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler, namespaceHandler, nodeHandler),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		ReadTimeout:       cfg.ReadTimeout(),
 		WriteTimeout:      cfg.WriteTimeout(),

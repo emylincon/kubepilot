@@ -57,14 +57,14 @@ flowchart TB
 
   ui -->|"HTTP (static SPA today)"| proxy
   ui -.->|"API calls and SSE"| proxy
-  proxy -->|"REST (health, readiness, cluster metadata today)"| k8s
+  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes today)"| k8s
   proxy -->|"REST (health and readiness today)"| ai
 
   ai -.->|"Narrow typed tools (REST)"| k8s
   ai -.->|"Redacted prompts / untrusted output"| llm
   ai -.->|"Owned tables only"| db
 
-  k8s -->|"GET /version; list/watch Pods, Deployments,<br/>Nodes, Events (kubeconfig or service account)"| cluster
+  k8s -->|"GET /version; list Namespaces; list/watch Pods, Deployments,<br/>Nodes, Events (kubeconfig or service account)"| cluster
   k8s -.->|"Read-only RBAC (Phases 1–5)<br/>Scoped writes (Phase 6+)"| cluster
   k8s -.->|"Bounded queries"| obs
   k8s -.->|"Owned tables only"| db
@@ -77,9 +77,10 @@ The Kubernetes service is the only component that loads cluster credentials, fro
 mounted service account. It returns fixed messages for Kubernetes API errors and logs only the
 mapped error code and status, so upstream error text does not reach clients or request logs.
 
-Its informers need only cluster-wide `list` and `watch` on Pods, Deployments, Nodes, and Events (see
-[Kubernetes authentication](../development/kubernetes-service.md#kubernetes-authentication)). They
-do not read Secrets.
+Its informers need only cluster-wide `list` and `watch` on Pods, Deployments, Nodes, and Events, and
+namespace discovery needs `list` on Namespaces (see
+[Kubernetes authentication](../development/kubernetes-service.md#kubernetes-authentication)).
+Neither reads Secrets.
 
 In Docker Compose, only the `kubernetes-service` container mounts the kubeconfig, read-only. That
 file holds Kind's administrator credentials for the local cluster, so least-privilege RBAC is not

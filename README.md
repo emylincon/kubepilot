@@ -3,10 +3,11 @@
 AI-Powered Kubernetes Troubleshooting and Operations Platform
 
 KubePilot is in early development. The Go Kubernetes service connects to one cluster, reports its
-metadata and readiness, and caches Pods, Deployments, Nodes and Events for upcoming resource
-endpoints. The Python AI service is a scaffold that provides health endpoints only. The React
-frontend is a layout shell that makes no API calls yet. Docker Compose defines all three with
-PostgreSQL behind a reverse proxy. See the [project plan](plans/project.md).
+metadata and readiness, and lists its namespaces and nodes with assessed node health. It also caches
+Pods, Deployments and Events for upcoming resource endpoints. The Python AI service is a scaffold
+that provides health endpoints only. The React frontend is a layout shell that makes no API calls
+yet. Docker Compose defines all three with PostgreSQL behind a reverse proxy. See the
+[project plan](plans/project.md).
 
 ## Architecture
 
@@ -32,7 +33,7 @@ flowchart LR
   ai -.->|"typed tools over REST"| k8s
   ai -.->|SQL| db
   k8s -.->|SQL| db
-  k8s -->|"client-go (version check, informers)"| cluster
+  k8s -->|"client-go (version check, namespace list, informers)"| cluster
   k8s -.-> obs
   ai -.-> llm
 

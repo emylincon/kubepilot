@@ -2,9 +2,9 @@
 
 The Go service in `services/kubernetes-service/` owns all Kubernetes, Prometheus and Loki access
 (see [ADR 0001](../decisions/0001-service-boundaries.md)). It currently connects to one Kubernetes
-cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness and
-cluster metadata. No endpoint returns the cached resources yet. Prometheus and Loki access is
-planned.
+cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness,
+cluster metadata, namespaces and nodes. No endpoint returns the cached Pods, Deployments or Events
+yet. Prometheus and Loki access is planned.
 
 ## Prerequisites
 
@@ -50,6 +50,8 @@ curl -i http://localhost:8080/api/v1/health
 curl -i http://localhost:8080/api/v1/ready
 curl -i http://localhost:8080/api/v1/cluster
 curl -i http://localhost:8080/api/v1/clusters
+curl -i http://localhost:8080/api/v1/namespaces
+curl -i "http://localhost:8080/api/v1/nodes?limit=10"
 ```
 
 `make dev` runs the service in Docker Compose instead, with a kubeconfig that `make cluster-create`
@@ -98,18 +100,22 @@ The credentials need these cluster-wide, read-only permissions:
 | API group   | Resources                 | Verbs           |
 | ----------- | ------------------------- | --------------- |
 | Core (`""`) | `pods`, `nodes`, `events` | `list`, `watch` |
+| Core (`""`) | `namespaces`              | `list`          |
 | `apps`      | `deployments`             | `list`, `watch` |
 
-If access to any of the four resources is denied, its cache cannot sync and the service stays not
-ready. Metadata and readiness checks also call `/version`, which default Kubernetes RBAC lets every
-client read. The repository does not include RBAC manifests yet.
+If access to Pods, Nodes, Events or Deployments is denied, that cache cannot sync and the service
+stays not ready. Namespaces are not cached, so denied access to them does not affect readiness;
+`/api/v1/namespaces` returns 403 instead. Metadata and readiness checks also call `/version`, which
+default Kubernetes RBAC lets every client read. The repository does not include RBAC manifests yet.
 
 ## Informer caches
 
 `internal/watchers/` runs one shared informer each for Pods, Deployments, Nodes and Events, across
 all namespaces. Each informer loads the existing objects, then watches for changes. Go code reads
 the caches through the `Manager` listers: `Pods()`, `Deployments()`, `Nodes()` and `Events()`. Treat
-the returned objects as read-only, because they are shared with the cache.
+the returned objects as read-only, because they are shared with the cache. `internal/resources/`
+reads the Node cache for [`/api/v1/nodes`](#namespaces-and-nodes); the other caches have no readers
+yet.
 
 - **Startup:** informers start after the HTTP listener binds and sync in the background. The service
   does not wait for them before serving; `/api/v1/ready` returns 503 until all four have synced.
@@ -143,16 +149,46 @@ requests from the [API contract viewer](local-stack.md#api-contract-viewer).
   `KUBERNETES_REQUEST_TIMEOUT_SECONDS`.
 - `/api/v1/cluster` returns the configured cluster's ID, name, Kubernetes version, status and the
   current time. `/api/v1/clusters` returns the same object in a `clusters` array.
+- `/api/v1/namespaces` and `/api/v1/nodes` return paginated lists. See
+  [Namespaces and nodes](#namespaces-and-nodes).
 - Send `X-Request-ID` to correlate a request with its logs. The service returns the ID it used, and
   replaces a missing or invalid value with a generated UUID.
 
 Logs are JSON on standard output. Successful health and readiness requests are logged at `debug`, so
 they do not appear at the default level.
 
+### Namespaces and nodes
+
+`internal/resources/` lists these resources, converts them to API models and assesses node health.
+Both endpoints sort by name and accept the `label_selector`, `limit` and `cursor`
+[collection parameters](#collection-queries).
+
+| Endpoint             | Source                                  | When the source is unavailable                                      |
+| -------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+| `/api/v1/namespaces` | Kubernetes API, listed on every request | Returns a [Kubernetes API error](#kubernetes-api-errors)            |
+| `/api/v1/nodes`      | Node [informer cache](#informer-caches) | Returns 503 `service_unavailable` until all four caches have synced |
+
+After the initial sync, `/api/v1/nodes` keeps returning the last known nodes during a Kubernetes API
+outage, so a 200 response can be stale. Check `/api/v1/ready` to detect an outage. Namespace
+requests are bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS`.
+
+The first matching row determines a node's `health` and `status`:
+
+| Node state                                                                                                      | `health`    | `status`   |
+| --------------------------------------------------------------------------------------------------------------- | ----------- | ---------- |
+| `Ready` condition is missing or `Unknown`                                                                       | `unknown`   | `Unknown`  |
+| `Ready` is `False`                                                                                              | `unhealthy` | `NotReady` |
+| `MemoryPressure`, `DiskPressure`, `PIDPressure` or `NetworkUnavailable` is `True`, or the node is unschedulable | `degraded`  | `Ready`    |
+| Any other state                                                                                                 | `healthy`   | `Ready`    |
+
+A cordoned node is therefore `degraded` even if it has no faults; check `schedulable` to tell the
+cases apart. `roles` comes from `node-role.kubernetes.io/<role>` labels and the legacy
+`kubernetes.io/role` label, and is `[]` when neither is set.
+
 ### Collection queries
 
-Resource list endpoints will share the query parameters, errors and response envelope below. The
-shared code exists, but no endpoint uses it yet; `/api/v1/clusters` is not paginated. See
+`/api/v1/namespaces` and `/api/v1/nodes` share the query parameters, errors and response envelope
+below, and later resource list endpoints will too. `/api/v1/clusters` is not paginated. See
 [ADR 0005](../decisions/0005-resource-pagination-and-filtering.md) for the reasoning.
 
 | Parameter        | Default        | Accepted values                                 | Error code (status 400)  |
@@ -161,6 +197,9 @@ shared code exists, but no endpoint uses it yet; `/api/v1/clusters` is not pagin
 | `label_selector` | No filter      | Kubernetes equality-based or set-based selector | `invalid_label_selector` |
 | `limit`          | `50`           | Integer from 1 to 500                           | `invalid_limit`          |
 | `cursor`         | First page     | `next_cursor` from the previous page            | `invalid_cursor`         |
+
+Namespaces and nodes are cluster-scoped, so their endpoints do not filter by `namespace`. The shared
+parser still rejects an invalid value.
 
 An empty parameter counts as omitted. URL-encode selectors, for example
 `label_selector=env%20in%20(prod,staging)`. If several parameters are invalid, the response reports
@@ -186,7 +225,10 @@ To add a list endpoint:
 
 1. Call `ParseListQueryOrWriteError` in the handler, and return if it reports `false`. It has
    already written the error response.
-2. List from the cache with the query's `Namespace` and `LabelSelector`. `Paginate` does not filter.
+2. In an `internal/resources/` service, list with the query's `LabelSelector` and, for namespaced
+   resources, its `Namespace`. `Paginate` does not filter. Prefer an informer cache, and return
+   `ErrCacheNotSynced` until it has synced; the handler maps that error to 503
+   `service_unavailable`.
 3. Convert the objects to API models and sort them by a stable, unique key, such as namespace then
    name. Informer listers do not guarantee an order, and `Paginate` does not sort, so unsorted pages
    can repeat or skip items.
@@ -196,8 +238,9 @@ To add a list endpoint:
 
 ### Kubernetes API errors
 
-The cluster endpoints return the shared error format with one of these codes. `/api/v1/ready` always
-uses `service_unavailable` instead.
+The cluster and namespace endpoints return the shared error format with one of these codes when a
+Kubernetes API call fails. `/api/v1/ready` always uses `service_unavailable` instead, and
+`/api/v1/nodes` uses it while the caches are unsynced.
 
 | Status | Code                      | Cause                                            |
 | ------ | ------------------------- | ------------------------------------------------ |
@@ -209,8 +252,8 @@ uses `service_unavailable` instead.
 | 504    | `kubernetes_timeout`      | The request timed out                            |
 
 A 401 or 403 refers to the service's own Kubernetes credentials, not the caller's. To diagnose a
-failure, call `/api/v1/cluster` and find its `request_id` and `error_code` in the logs. Raw upstream
-errors are not returned or logged.
+failure, repeat the failing request and find its `request_id` and `error_code` in the logs. Raw
+upstream errors are not returned or logged.
 
 ## Graceful shutdown
 

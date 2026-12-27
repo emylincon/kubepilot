@@ -1,15 +1,14 @@
 # Data Flows
 
-This document describes the implemented cluster metadata, readiness and informer cache flows, then
-KubePilot's three planned core data flows.
+This document describes the implemented cluster metadata, readiness, informer cache, and namespace
+and node discovery flows, then KubePilot's three planned core data flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
 > target flows defined in [`plans/project.md`](../../plans/project.md) and
-> [`AGENTS.md`](../../AGENTS.md). The informer cache in section 2 exists, but no endpoint reads it
-> yet.
+> [`AGENTS.md`](../../AGENTS.md).
 
-## 1. Cluster metadata, readiness and informer caches (Implemented)
+## 1. Cluster metadata, readiness, caches and discovery (Implemented)
 
 ### Metadata and readiness requests
 
@@ -99,16 +98,72 @@ check fails, not because the caches become unsynced. See
 [Informer caches](../development/kubernetes-service.md#informer-caches) for configuration, required
 permissions and troubleshooting.
 
+### Namespace and node discovery
+
+Handlers in `internal/api/` validate the query and call a service in `internal/resources/`.
+Namespaces are listed from the Kubernetes API on every request, while nodes come from the informer
+cache without a Kubernetes API call.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Client as API client
+  participant API as Handlers (internal/api)
+  participant Res as Services (internal/resources)
+  participant Cache as Node cache (internal/watchers)
+  participant K8s as Kubernetes API
+
+  Note over Client,K8s: Both endpoints return 400 ErrorResponse if a query parameter is invalid
+
+  Client->>API: GET /api/v1/namespaces
+  API->>Res: ListNamespaces(query)
+  Res->>K8s: List namespaces by label selector (bounded by timeout)
+  alt Kubernetes responds
+    K8s-->>Res: Matching namespaces
+    Res->>Res: Normalise, sort by name, and paginate
+    Res-->>API: Page of namespaces
+    API-->>Client: 200 items, limit, next_cursor, cluster_id
+  else Error, timeout, or unreachable
+    K8s--xRes: Error or no response
+    Res-->>API: Error
+    API-->>Client: 401, 403, 404, 502, 503, or 504 ErrorResponse
+  end
+
+  Client->>API: GET /api/v1/nodes
+  API->>Res: ListNodes(query)
+  Res->>Cache: HasSynced()
+  alt Any of the four caches not synced
+    Cache-->>Res: false
+    Res-->>API: ErrCacheNotSynced
+    API-->>Client: 503 service_unavailable
+  else All caches synced
+    Cache-->>Res: true
+    Res->>Cache: List nodes by label selector
+    Cache-->>Res: Matching nodes
+    Res->>Res: Normalise, assess health, sort by name, and paginate
+    Res-->>API: Page of nodes
+    API-->>Client: 200 items, limit, next_cursor, cluster_id
+  end
+```
+
+Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend does not call them
+yet. See [Namespaces and nodes](../development/kubernetes-service.md#namespaces-and-nodes) for the
+health rules and behaviour during an outage.
+
 ## 2. Resource queries (Planned — Phases 1, 2, and 4)
+
+This section covers the remaining resource endpoints and the frontend's use of them.
+[Namespace and node discovery](#namespace-and-node-discovery) is already implemented.
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
 
-- Resource listings (Pods, Deployments, Nodes, Events) read the
-  [implemented informer caches](#informer-cache-lifecycle) instead of polling the Kubernetes API.
+- Pod, Deployment, and Event listings will read the
+  [implemented informer caches](#informer-cache-lifecycle) instead of polling the Kubernetes API, as
+  the node listing already does.
 - Listings share one filtering and pagination contract
-  ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)). Its parser and pagination
-  helper are implemented, but no endpoint uses them yet. See
+  ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)), which the namespace and node
+  endpoints already use. See
   [Collection queries](../development/kubernetes-service.md#collection-queries).
 - Container logs are fetched on demand with bounded line and time limits.
 - Prometheus metrics and Loki logs are queried and normalised by the Go service before returning
