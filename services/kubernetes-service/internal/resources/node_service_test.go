@@ -1,20 +1,26 @@
 package resources_test
 
 import (
+	"context"
 	"errors"
+	"io"
+	"log/slog"
 	"reflect"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/kubernetes/fake"
 	corev1listers "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/resources"
+	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/watchers"
 )
 
 type stubSyncer bool
@@ -331,5 +337,54 @@ func TestListNodes_PreservesListerErrors(t *testing.T) {
 	_, err := service.ListNodes(t.Context(), listQuery(t, "", 50))
 	if !apierrors.IsServiceUnavailable(err) {
 		t.Errorf("expected the lister error to be preserved, got %v", err)
+	}
+}
+
+func TestListNodes_WithWatcherManager(t *testing.T) {
+	t.Parallel()
+
+	clientset := fake.NewClientset(
+		newNode("worker-b", map[string]string{"node-role.kubernetes.io/worker": ""}, condition(corev1.NodeReady, corev1.ConditionTrue)),
+		newNode("worker-a", map[string]string{"node-role.kubernetes.io/control-plane": ""}, condition(corev1.NodeReady, corev1.ConditionTrue)),
+	)
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	manager, err := watchers.NewManager(clientset, 0, logger)
+	if err != nil {
+		t.Fatalf("failed to create watcher manager: %v", err)
+	}
+	service := resources.NewNodeService(manager.Nodes(), manager, testClusterID)
+
+	if _, err := service.ListNodes(t.Context(), listQuery(t, "", 50)); !errors.Is(err, resources.ErrCacheNotSynced) {
+		t.Fatalf("expected ErrCacheNotSynced before manager starts, got %v", err)
+	}
+
+	watchCtx, cancelWatch := context.WithCancel(t.Context())
+	manager.Start(watchCtx)
+	t.Cleanup(func() {
+		cancelWatch()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelShutdown()
+		if err := manager.Shutdown(shutdownCtx); err != nil {
+			t.Errorf("failed to shut down watcher manager: %v", err)
+		}
+	})
+
+	syncCtx, cancelSync := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelSync()
+	if err := manager.WaitForCacheSync(syncCtx); err != nil {
+		t.Fatalf("failed to sync watcher caches: %v", err)
+	}
+
+	resp, err := service.ListNodes(t.Context(), listQuery(t, "", 50))
+	if err != nil {
+		t.Fatalf("expected no error after cache sync, got %v", err)
+	}
+	gotNames := make([]string, 0, len(resp.Items))
+	for _, item := range resp.Items {
+		gotNames = append(gotNames, item.Name)
+	}
+	wantNames := []string{"worker-a", "worker-b"}
+	if !reflect.DeepEqual(gotNames, wantNames) {
+		t.Errorf("expected node names %v, got %v", wantNames, gotNames)
 	}
 }
