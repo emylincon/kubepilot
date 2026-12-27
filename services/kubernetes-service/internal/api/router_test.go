@@ -32,6 +32,8 @@ func TestRouterErrorsUseAPIErrorFormat(t *testing.T) {
 		{"disallowed method", http.MethodPost, "/api/v1/health", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 		{"disallowed method on cluster", http.MethodPost, "/api/v1/cluster", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 		{"disallowed method on clusters", http.MethodDelete, "/api/v1/clusters", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{"disallowed method on namespaces", http.MethodPost, "/api/v1/namespaces", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
+		{"disallowed method on nodes", http.MethodDelete, "/api/v1/nodes", http.StatusMethodNotAllowed, "method_not_allowed", "GET, HEAD"},
 		{"path below clusters", http.MethodGet, "/api/v1/clusters/unknown", http.StatusNotFound, "not_found", ""},
 		{"handler panic", http.MethodGet, "/api/v1/ready", http.StatusInternalServerError, "internal_error", ""},
 	}

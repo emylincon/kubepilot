@@ -9,8 +9,10 @@
 All Kubernetes service collection endpoints (`/api/v1/pods`, `/api/v1/deployments`, `/api/v1/nodes`,
 `/api/v1/namespaces`, `/api/v1/events`, `/api/v1/services`) must share a consistent, bounded query
 and pagination contract (`namespace`, `label_selector`, `limit`, opaque `cursor`) and carry
-`cluster_id` through cluster-scoped responses. In Phase 1, collection endpoints read from in-memory
-informer caches (`internal/watchers/`).
+`cluster_id` through cluster-scoped responses. In Phase 1, most collection endpoints read from
+in-memory informer caches (`internal/watchers/`), while `/api/v1/namespaces` queries the Kubernetes
+API server directly with a bounded request timeout rather than maintaining a dedicated informer
+cache.
 
 ## Decision
 
@@ -55,3 +57,8 @@ informer caches (`internal/watchers/`).
 - The cursor does not record the filters it was issued for, so clients must keep them unchanged
   between pages.
 - Clients that want a total item count cannot read it from the pagination envelope.
+- `/api/v1/namespaces` lists namespaces directly from the Kubernetes API server without an upstream
+  `ListOptions.Limit` before sorting and paginating; the call is bounded by the per-request timeout
+  and response page size, which is acceptable at typical cluster namespace counts. If a future
+  deployment needs to support very large namespace counts or higher request volume, moving
+  namespaces to an informer cache avoids changing the HTTP contract.
