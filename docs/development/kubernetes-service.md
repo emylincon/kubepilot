@@ -148,6 +148,51 @@ for endpoints and response formats.
 Logs are JSON on standard output. Successful health and readiness requests are logged at `debug`, so
 they do not appear at the default level.
 
+### Collection queries
+
+Resource list endpoints will share the query parameters, errors and response envelope below. The
+shared code exists, but no endpoint uses it yet; `/api/v1/clusters` is not paginated. See
+[ADR 0005](../decisions/0005-resource-pagination-and-filtering.md) for the reasoning.
+
+| Parameter        | Default        | Accepted values                                 | Error code (status 400)  |
+| ---------------- | -------------- | ----------------------------------------------- | ------------------------ |
+| `namespace`      | All namespaces | DNS-1123 label, at most 63 characters           | `invalid_namespace`      |
+| `label_selector` | No filter      | Kubernetes equality-based or set-based selector | `invalid_label_selector` |
+| `limit`          | `50`           | Integer from 1 to 500                           | `invalid_limit`          |
+| `cursor`         | First page     | `next_cursor` from the previous page            | `invalid_cursor`         |
+
+An empty parameter counts as omitted. URL-encode selectors, for example
+`label_selector=env%20in%20(prod,staging)`. If several parameters are invalid, the response reports
+only the first, in the order of the table.
+
+A page has this format, where the fields of each item depend on the endpoint:
+
+```json
+{
+  "items": [{ "name": "payments-api" }],
+  "limit": 1,
+  "next_cursor": "eyJ2IjoxLCJvZmZzZXQiOjF9",
+  "cluster_id": "local"
+}
+```
+
+`items` is `[]` when nothing matches, and `next_cursor` is omitted on the last page. To read every
+page, repeat the request with `cursor` set to `next_cursor` until it is absent. Keep `namespace` and
+`label_selector` unchanged: the cursor does not record them, so the service cannot detect a change.
+Clients must not parse or build cursors.
+
+To add a list endpoint:
+
+1. Call `ParseListQueryOrWriteError` in the handler, and return if it reports `false`. It has
+   already written the error response.
+2. List from the cache with the query's `Namespace` and `LabelSelector`. `Paginate` does not filter.
+3. Convert the objects to API models and sort them by a stable, unique key, such as namespace then
+   name. Informer listers do not guarantee an order, and `Paginate` does not sort, so unsorted pages
+   can repeat or skip items.
+4. Return `models.Paginate(items, query, clusterID)`.
+5. In the OpenAPI specification, reference the shared parameters and the `BadRequest` response, and
+   extend `PaginatedListResponse` with a typed `items` array.
+
 ### Kubernetes API errors
 
 The cluster endpoints return the shared error format with one of these codes. `/api/v1/ready` always
