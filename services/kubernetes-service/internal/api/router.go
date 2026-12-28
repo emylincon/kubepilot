@@ -8,14 +8,20 @@ import (
 )
 
 const (
-	healthPath     = "/api/v1/health"
-	readyPath      = "/api/v1/ready"
-	clusterPath    = "/api/v1/cluster"
-	clustersPath   = "/api/v1/clusters"
-	namespacesPath = "/api/v1/namespaces"
-	nodesPath      = "/api/v1/nodes"
-	podsPath       = "/api/v1/pods"
-	podDetailPath  = "/api/v1/pods/{namespace}/{name}"
+	healthPath            = "/api/v1/health"
+	readyPath             = "/api/v1/ready"
+	clusterPath           = "/api/v1/cluster"
+	clustersPath          = "/api/v1/clusters"
+	namespacesPath        = "/api/v1/namespaces"
+	nodesPath             = "/api/v1/nodes"
+	podsPath              = "/api/v1/pods"
+	podDetailPath         = "/api/v1/pods/{namespace}/{name}"
+	deploymentsPath       = "/api/v1/deployments"
+	deploymentDetailPath  = "/api/v1/deployments/{namespace}/{name}"
+	deploymentHistoryPath = "/api/v1/deployments/{namespace}/{name}/history"
+	servicesPath          = "/api/v1/services"
+	serviceEndpointsPath  = "/api/v1/services/{namespace}/{name}/endpoints"
+	workloadHealthPath    = "/api/v1/workloads/health"
 )
 
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
@@ -27,6 +33,9 @@ func NewRouter(
 	namespaceHandler *NamespaceHandler,
 	nodeHandler *NodeHandler,
 	podHandler *PodHandler,
+	deploymentHandler *DeploymentHandler,
+	serviceHandler *ServiceHandler,
+	workloadHealthHandler *WorkloadHealthHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
@@ -46,6 +55,18 @@ func NewRouter(
 	if podHandler != nil {
 		mux.HandleFunc("GET "+podsPath, podHandler.ListPods)
 		mux.HandleFunc("GET "+podDetailPath, podHandler.GetPod)
+	}
+	if deploymentHandler != nil {
+		mux.HandleFunc("GET "+deploymentsPath, deploymentHandler.ListDeployments)
+		mux.HandleFunc("GET "+deploymentDetailPath, deploymentHandler.GetDeployment)
+		mux.HandleFunc("GET "+deploymentHistoryPath, deploymentHandler.GetDeploymentHistory)
+	}
+	if serviceHandler != nil {
+		mux.HandleFunc("GET "+servicesPath, serviceHandler.ListServices)
+		mux.HandleFunc("GET "+serviceEndpointsPath, serviceHandler.GetServiceEndpoints)
+	}
+	if workloadHealthHandler != nil {
+		mux.HandleFunc("GET "+workloadHealthPath, workloadHealthHandler.GetWorkloadHealth)
 	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {

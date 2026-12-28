@@ -69,7 +69,7 @@ func (s *stubNamespaceService) ListNamespaces(
 
 func getNamespaces(service *stubNamespaceService, rawQuery string) *httptest.ResponseRecorder {
 	handler := api.NewNamespaceHandler(discardLogger(), service)
-	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, handler, nil, nil)
+	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, handler, nil, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, namespacesPath+"?"+rawQuery, nil))
 	return rec

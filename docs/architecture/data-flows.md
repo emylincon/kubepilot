@@ -1,7 +1,7 @@
 # Data Flows
 
-This document describes the implemented cluster metadata, readiness, informer cache, and namespace,
-node, and pod discovery flows, then KubePilot's three planned core data flows.
+This document describes the implemented cluster metadata, readiness, informer cache, resource
+discovery, and workload health flows, then KubePilot's three planned core data flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
@@ -194,21 +194,94 @@ sequenceDiagram
 Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend does not call them
 yet. See [Pods](../development/kubernetes-service.md#pods) for the classification rules.
 
+### Deployments, services and workload health
+
+These endpoints use two sources. Deployment lists, deployment details, and workload health read only
+the informer caches. Services and Endpoints are read from the Kubernetes API on every request.
+Rollout history uses both: it finds the deployment in the cache, then lists up to 500 ReplicaSets
+matching the deployment's label selector from the Kubernetes API.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Client as API client
+  participant API as Handlers (internal/api)
+  participant Res as Services (internal/resources)
+  participant Cache as Pod and Deployment caches (internal/watchers)
+  participant K8s as Kubernetes API
+
+  Note over Client,K8s: All endpoints return 400 ErrorResponse if a query or path parameter is invalid
+  Note over Client,K8s: Deployment and workload health endpoints return 503 until all four caches have synced
+  Note over Client,K8s: A failed Kubernetes API call returns 401, 403, 404, 502, 503, or 504 ErrorResponse
+
+  Client->>API: GET /api/v1/deployments or /api/v1/deployments/{namespace}/{name}
+  API->>Res: ListDeployments(query, status) or GetDeployment(namespace, name)
+  Res->>Cache: List or get Deployments
+  Cache-->>Res: Deployments
+  Res->>Res: Normalise and classify health (lists: filter, sort, and paginate)
+  Res-->>API: Page or deployment
+  API-->>Client: 200, or 404 deployment_not_found for a missing deployment
+
+  Client->>API: GET /api/v1/deployments/{namespace}/{name}/history
+  API->>Res: GetDeploymentHistory(namespace, name)
+  Res->>Cache: Get Deployment
+  alt Deployment is in the cache
+    Cache-->>Res: Deployment
+    Res->>K8s: List ReplicaSets matching the selector (max 500, bounded by timeout)
+    K8s-->>Res: ReplicaSets
+    Res->>Res: Keep owned ReplicaSets, sort by revision descending
+    Res-->>API: Rollout history
+    API-->>Client: 200 current_revision, revisions
+  else Deployment is not in the cache
+    Cache-->>Res: Not found
+    Res-->>API: ErrDeploymentNotFound
+    API-->>Client: 404 deployment_not_found
+  end
+
+  Client->>API: GET /api/v1/services
+  API->>Res: ListServices(query)
+  Res->>K8s: List Services by namespace and label selector (bounded by timeout)
+  K8s-->>Res: Matching Services
+  Res->>Res: Normalise, sort by namespace and name, and paginate
+  Res-->>API: Page of services
+  API-->>Client: 200 items, limit, next_cursor, cluster_id
+
+  Client->>API: GET /api/v1/services/{namespace}/{name}/endpoints
+  API->>Res: GetServiceEndpoints(namespace, name)
+  Res->>K8s: Get Endpoints (bounded by timeout)
+  K8s-->>Res: Endpoints or not found
+  Res-->>API: Normalised endpoints or ErrEndpointsNotFound
+  API-->>Client: 200 endpoints, or 404 endpoints_not_found
+
+  Client->>API: GET /api/v1/workloads/health
+  API->>Res: GetWorkloadHealth(namespace)
+  Res->>Cache: List Pods and Deployments
+  Cache-->>Res: Pods and Deployments
+  Res->>Res: Classify, count, and derive overall_health
+  Res-->>API: Summary
+  API-->>Client: 200 overall_health, pods, deployments
+```
+
+Through the reverse proxy, all of these paths use the `/api/v1/` fallback. The frontend does not
+call them yet. See [Deployments](../development/kubernetes-service.md#deployments),
+[Services and endpoints](../development/kubernetes-service.md#services-and-endpoints), and
+[Workload health](../development/kubernetes-service.md#workload-health) for the rules and error
+codes.
+
 ## 2. Resource queries (Planned — Phases 1, 2, and 4)
 
-This section covers the remaining resource endpoints and the frontend's use of them.
-[Namespace and node discovery](#namespace-and-node-discovery) and
-[pod discovery and details](#pod-discovery-and-details) are already implemented.
+This section covers the remaining resource endpoints and the frontend's use of them. The namespace,
+node, pod, deployment, service, and workload health endpoints in
+[section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already implemented.
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
 
-- Deployment and Event listings will read the
-  [implemented informer caches](#informer-cache-lifecycle) instead of polling the Kubernetes API, as
-  the node and pod listings already do.
+- Event listings will read the [implemented informer cache](#informer-cache-lifecycle) instead of
+  polling the Kubernetes API, as the node, pod, and deployment listings already do.
 - Listings share one filtering and pagination contract
-  ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)), which the namespace, node,
-  and pod endpoints already use. See
+  ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)), which the implemented list
+  endpoints already use. See
   [Collection queries](../development/kubernetes-service.md#collection-queries).
 - Container logs are fetched on demand with bounded line and time limits.
 - Prometheus metrics and Loki logs are queried and normalised by the Go service before returning
@@ -226,14 +299,14 @@ sequenceDiagram
 
   Note over UI,Obs: Planned flow (Phases 1–2 for K8s resources, Phase 4 for Prometheus/Loki)
 
-  UI->>Proxy: GET /api/v1/deployments?namespace=...&label_selector=...&limit=...&cursor=...
-  Proxy->>Go: Forward /api/v1/deployments (HTTP/1.1, X-Request-ID)
+  UI->>Proxy: GET /api/v1/events?namespace=...&label_selector=...&limit=...&cursor=...
+  Proxy->>Go: Forward /api/v1/events (HTTP/1.1, X-Request-ID)
   Go->>Go: Parse and validate query parameters
   alt Invalid parameter
     Go-->>UI: 400 ErrorResponse with a stable code (via Proxy)
   else Valid query
-    Go->>Cache: List Deployments by namespace and label selector
-    Cache-->>Go: Matching Deployments (synced via informers)
+    Go->>Cache: List Events by namespace and label selector
+    Cache-->>Go: Matching Events (synced via informers)
     Go->>Go: Normalise to API models, sort, and paginate
     Go-->>UI: 200 OK: items, limit, next_cursor, cluster_id (via Proxy)
   end

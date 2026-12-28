@@ -3,8 +3,8 @@
 The Go service in `services/kubernetes-service/` owns all Kubernetes, Prometheus and Loki access
 (see [ADR 0001](../decisions/0001-service-boundaries.md)). It currently connects to one Kubernetes
 cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness,
-cluster metadata, namespaces, nodes and pods. No endpoint returns the cached Deployments or Events
-yet. Prometheus and Loki access is planned.
+cluster metadata, namespaces, nodes, pods, deployments, services and a workload health summary. No
+endpoint returns the cached Events yet. Prometheus and Loki access is planned.
 
 ## Prerequisites
 
@@ -54,6 +54,12 @@ curl -i http://localhost:8080/api/v1/namespaces
 curl -i "http://localhost:8080/api/v1/nodes?limit=10"
 curl -i "http://localhost:8080/api/v1/pods?namespace=kube-system&limit=10"
 curl -i "http://localhost:8080/api/v1/pods?status=unhealthy"
+curl -i "http://localhost:8080/api/v1/deployments?namespace=kube-system"
+curl -i http://localhost:8080/api/v1/deployments/kube-system/coredns
+curl -i http://localhost:8080/api/v1/deployments/kube-system/coredns/history
+curl -i "http://localhost:8080/api/v1/services?namespace=kube-system"
+curl -i http://localhost:8080/api/v1/services/kube-system/kube-dns/endpoints
+curl -i http://localhost:8080/api/v1/workloads/health
 ```
 
 `make dev` runs the service in Docker Compose instead, with a kubeconfig that `make cluster-create`
@@ -102,13 +108,16 @@ The credentials need these cluster-wide, read-only permissions:
 | API group   | Resources                 | Verbs           |
 | ----------- | ------------------------- | --------------- |
 | Core (`""`) | `pods`, `nodes`, `events` | `list`, `watch` |
-| Core (`""`) | `namespaces`              | `list`          |
+| Core (`""`) | `namespaces`, `services`  | `list`          |
+| Core (`""`) | `endpoints`               | `get`           |
 | `apps`      | `deployments`             | `list`, `watch` |
+| `apps`      | `replicasets`             | `list`          |
 
 If access to Pods, Nodes, Events or Deployments is denied, that cache cannot sync and the service
-stays not ready. Namespaces are not cached, so denied access to them does not affect readiness;
-`/api/v1/namespaces` returns 403 instead. Metadata and readiness checks also call `/version`, which
-default Kubernetes RBAC lets every client read. The repository does not include RBAC manifests yet.
+stays not ready. Namespaces, Services, Endpoints and ReplicaSets are not cached, so denied access to
+them does not affect readiness; the endpoints that read them return 403 instead. Metadata and
+readiness checks also call `/version`, which default Kubernetes RBAC lets every client read. The
+repository does not include RBAC manifests yet.
 
 ## Informer caches
 
@@ -116,8 +125,9 @@ default Kubernetes RBAC lets every client read. The repository does not include 
 all namespaces. Each informer loads the existing objects, then watches for changes. Go code reads
 the caches through the `Manager` listers: `Pods()`, `Deployments()`, `Nodes()` and `Events()`. Treat
 the returned objects as read-only, because they are shared with the cache. `internal/resources/`
-reads the Node cache for [`/api/v1/nodes`](#namespaces-and-nodes) and the Pod cache for
-[`/api/v1/pods`](#pods); the Deployment and Event caches have no readers yet.
+reads the Node cache for [nodes](#namespaces-and-nodes), the Pod cache for [pods](#pods), the
+Deployment cache for [deployments](#deployments), and both the Pod and Deployment caches for
+[workload health](#workload-health). The Event cache has no readers yet.
 
 - **Startup:** informers start after the HTTP listener binds and sync in the background. The service
   does not wait for them before serving; `/api/v1/ready` returns 503 until all four have synced.
@@ -155,6 +165,14 @@ requests from the [API contract viewer](local-stack.md#api-contract-viewer).
   [Namespaces and nodes](#namespaces-and-nodes).
 - `/api/v1/pods` returns a paginated list of pods, and `/api/v1/pods/{namespace}/{name}` returns one
   pod. See [Pods](#pods).
+- `/api/v1/deployments` returns a paginated list of deployments,
+  `/api/v1/deployments/{namespace}/{name}` returns one deployment, and adding `/history` returns its
+  rollout history. See [Deployments](#deployments).
+- `/api/v1/services` returns a paginated list of services, and
+  `/api/v1/services/{namespace}/{name}/endpoints` returns the addresses behind one service. See
+  [Services and endpoints](#services-and-endpoints).
+- `/api/v1/workloads/health` returns pod and deployment health counts. See
+  [Workload health](#workload-health).
 - Send `X-Request-ID` to correlate a request with its logs. The service returns the ID it used, and
   replaces a missing or invalid value with a generated UUID.
 
@@ -239,11 +257,93 @@ Keep these cases in mind when you read the results:
 `restart_count` on a pod is the total for its containers and init containers. `node_name` is empty
 until the pod is scheduled, and an unset CPU or memory request or limit is an empty string.
 
+### Deployments
+
+`internal/resources/deployment_service.go` reads the Deployment [informer cache](#informer-caches).
+All three endpoints return 503 `service_unavailable` until all four caches have synced. The list and
+detail endpoints do not call the Kubernetes API, so they keep returning the last known deployments
+during an outage.
+
+- `/api/v1/deployments` sorts by namespace, then name. It accepts every
+  [collection parameter](#collection-queries), plus `status`, a case-insensitive exact match against
+  `health` only. An unrecognised value returns an empty list; a blank or repeated value returns 400
+  `invalid_status`.
+- `/api/v1/deployments/{namespace}/{name}` returns one deployment in the same format as a list item.
+- `/api/v1/deployments/{namespace}/{name}/history` finds the deployment in the cache, then lists
+  ReplicaSets matching the deployment's label selector from the Kubernetes API and keeps those the
+  deployment owns. The API call is limited to 500 ReplicaSets, bounded by
+  `KUBERNETES_REQUEST_TIMEOUT_SECONDS`, and can return a
+  [Kubernetes API error](#kubernetes-api-errors).
+
+The detail and history endpoints return 404 `deployment_not_found` if the deployment is not in the
+cache, and 400 `invalid_namespace` or `invalid_deployment_name` if a path segment is not a valid
+Kubernetes name.
+
+The first matching row determines a deployment's `health`. An unset desired replica count is treated
+as 1, the Kubernetes default.
+
+| Deployment state                                                                                       | `health`    |
+| ------------------------------------------------------------------------------------------------------ | ----------- |
+| `ReplicaFailure` is `True` or `Progressing` is `False`                                                 | `unhealthy` |
+| Desired replicas is 0                                                                                  | `healthy`   |
+| No replicas are available                                                                              | `unhealthy` |
+| Available, ready or updated replicas are below desired, any are unavailable, or `Available` is `False` | `degraded`  |
+| Any other state                                                                                        | `healthy`   |
+
+A deployment can therefore be `degraded` during a normal rolling update, and `unhealthy` while its
+first replicas start.
+
+Rollout history is sorted by revision, newest first, and is not paginated. Revision numbers come
+from the `deployment.kubernetes.io/revision` annotation; a missing or invalid value is reported as
+`0`. `is_current` marks the revision that matches the deployment's own annotation. Kubernetes
+deletes old ReplicaSets beyond the deployment's `revisionHistoryLimit`, so the history can be
+incomplete. If more than 500 ReplicaSets match the selector, the rest are omitted without any
+indication in the response, and the omitted ones are not necessarily the oldest.
+
+### Services and endpoints
+
+`internal/resources/service_service.go` reads Services and Endpoints from the Kubernetes API on
+every request, bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS`. Neither endpoint uses the informer
+caches, so both can respond before the caches sync, and both return a
+[Kubernetes API error](#kubernetes-api-errors) during an outage.
+
+- `/api/v1/services` sorts by namespace, then name, and accepts every
+  [collection parameter](#collection-queries). It has no `status` filter.
+- `/api/v1/services/{namespace}/{name}/endpoints` returns `subsets` of ready and not-ready addresses
+  with their ports. `ready_addresses` and `not_ready_addresses` at the top level are totals across
+  all subsets. It returns 400 `invalid_namespace` or `invalid_service_name` if a path segment is not
+  a valid Kubernetes name.
+
+A 404 `endpoints_not_found` means that no Endpoints object has that name. The service might not
+exist, or it might exist without one, as with a service that has no selector. A service whose
+selector matches no pods normally returns 200 with zero addresses.
+
+The endpoint reads the core/v1 `Endpoints` API, which Kubernetes has deprecated in favour of
+`EndpointSlice`.
+
+### Workload health
+
+`/api/v1/workloads/health` counts pods and deployments by health, using the [pod](#pods) and
+[deployment](#deployments) rules above. It reads only the informer caches and returns 503
+`service_unavailable` until all four have synced. The optional `namespace` parameter limits the
+counts to one namespace; an invalid or repeated value returns 400 `invalid_namespace`.
+
+The first matching row determines `overall_health`:
+
+| Counts                                 | `overall_health` |
+| -------------------------------------- | ---------------- |
+| Any pod or deployment is `unhealthy`   | `unhealthy`      |
+| Any pod or deployment is `degraded`    | `degraded`       |
+| Any other case, including no workloads | `healthy`        |
+
+Pods with `unknown` health are counted in `pods.unknown` but do not affect `overall_health`. A
+namespace that does not exist returns zero counts and `healthy`, not 404.
+
 ### Collection queries
 
-`/api/v1/namespaces`, `/api/v1/nodes` and `/api/v1/pods` share the query parameters, errors and
-response envelope below, and later resource list endpoints will too. `/api/v1/pods` also accepts
-[`status`](#pods). `/api/v1/clusters` is not paginated. See
+The namespace, node, pod, deployment and service list endpoints share the query parameters, errors
+and response envelope below, and later resource list endpoints will too. The [pod](#pods) and
+[deployment](#deployments) lists also accept `status`. `/api/v1/clusters` is not paginated. See
 [ADR 0005](../decisions/0005-resource-pagination-and-filtering.md) for the reasoning.
 
 | Parameter        | Default        | Accepted values                                 | Error code (status 400)  |
@@ -293,9 +393,10 @@ To add a list endpoint:
 
 ### Kubernetes API errors
 
-The cluster and namespace endpoints return the shared error format with one of these codes when a
-Kubernetes API call fails. `/api/v1/ready` always uses `service_unavailable` instead, and the node
-and pod endpoints use it while the caches are unsynced.
+The cluster, namespace, service, service endpoints and deployment history endpoints return the
+shared error format with one of these codes when a Kubernetes API call fails. `/api/v1/ready` always
+uses `service_unavailable` instead, and the endpoints that read the informer caches use it while the
+caches are unsynced.
 
 | Status | Code                      | Cause                                            |
 | ------ | ------------------------- | ------------------------------------------------ |
