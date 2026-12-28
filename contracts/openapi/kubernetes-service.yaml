@@ -404,6 +404,7 @@ components:
       schema:
         type: string
         minLength: 1
+        pattern: '\S'
         example: CrashLoopBackOff
     NamespacePath:
       name: namespace
@@ -868,6 +869,7 @@ components:
         - node_name
         - restart_count
         - containers
+        - init_containers
         - labels
         - created_at
       properties:

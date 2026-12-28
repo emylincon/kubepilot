@@ -209,16 +209,16 @@ returns 400 `invalid_status`.
 
 The first matching row determines a pod's `health` and `status`:
 
-| Pod state                                                                     | `health`    | `status`             |
-| ----------------------------------------------------------------------------- | ----------- | -------------------- |
-| A container is waiting with a failure reason or terminated with `OOMKilled`   | `unhealthy` | The container reason |
-| Phase is `Succeeded`                                                          | `healthy`   | `Succeeded`          |
-| An active container's last termination was `OOMKilled`                        | `unhealthy` | `OOMKilled`          |
-| Phase is `Running`, every container is ready and `PodReady` is not false/unk. | `healthy`   | `Running`            |
-| Phase is `Running` and a container or `PodReady` condition is not ready       | `degraded`  | `Running`            |
-| Phase is `Pending`                                                            | `unhealthy` | `Pending`            |
-| Phase is `Failed`                                                             | `unhealthy` | `Failed`             |
-| Phase is `Unknown` or missing                                                 | `unknown`   | `Unknown`            |
+| Pod state                                                                             | `health`    | `status`             |
+| ------------------------------------------------------------------------------------- | ----------- | -------------------- |
+| A container is waiting with a failure reason or terminated with `OOMKilled`           | `unhealthy` | The container reason |
+| Phase is `Succeeded`                                                                  | `healthy`   | `Succeeded`          |
+| An active container's last termination was `OOMKilled`                                | `unhealthy` | `OOMKilled`          |
+| Phase is `Running`, every container is ready and `PodReady` is `True` or not reported | `healthy`   | `Running`            |
+| Phase is `Running` and a container or `PodReady` condition is not ready               | `degraded`  | `Running`            |
+| Phase is `Pending`                                                                    | `unhealthy` | `Pending`            |
+| Phase is `Failed`                                                                     | `unhealthy` | `Failed`             |
+| Phase is `Unknown` or missing                                                         | `unknown`   | `Unknown`            |
 
 The waiting reasons treated as failures are `CrashLoopBackOff`, `ImagePullBackOff`, `ErrImagePull`,
 `CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` and `InvalidImageName`.

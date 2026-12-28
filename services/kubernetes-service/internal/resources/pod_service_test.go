@@ -309,6 +309,19 @@ func TestGetPod_ClassifiesHealth(t *testing.T) {
 			"healthy", "Succeeded",
 		},
 		{
+			"completed init container with current OOMKilled termination at exit code 0",
+			withInitContainers(
+				newPod(namespace, name, corev1.PodRunning, runningContainer("app", true)),
+				terminatedContainer("init", "OOMKilled", 0),
+			),
+			"healthy", "Running",
+		},
+		{
+			"succeeded pod with current OOMKilled termination at exit code 0",
+			newPod(namespace, name, corev1.PodSucceeded, terminatedContainer("job", "OOMKilled", 0)),
+			"healthy", "Succeeded",
+		},
+		{
 			"running pod with PodReady condition false is degraded",
 			func() *corev1.Pod {
 				p := newPod(namespace, name, corev1.PodRunning, runningContainer("app", true))
@@ -548,6 +561,9 @@ func TestGetPod_MissingFieldsUseEmptyValues(t *testing.T) {
 	}
 	if got.Containers == nil || len(got.Containers) != 0 {
 		t.Errorf("expected empty non-nil containers, got %#v", got.Containers)
+	}
+	if got.InitContainers == nil || len(got.InitContainers) != 0 {
+		t.Errorf("expected empty non-nil init containers, got %#v", got.InitContainers)
 	}
 	if got.CreatedAt != nil {
 		t.Errorf("expected nil created_at, got %q", *got.CreatedAt)

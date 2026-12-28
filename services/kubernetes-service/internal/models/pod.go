@@ -11,7 +11,7 @@ type Pod struct {
 	NodeName       string            `json:"node_name"`
 	RestartCount   int32             `json:"restart_count"`
 	Containers     []PodContainer    `json:"containers"`
-	InitContainers []PodContainer    `json:"init_containers,omitempty"`
+	InitContainers []PodContainer    `json:"init_containers"`
 	Labels         map[string]string `json:"labels"`
 	CreatedAt      *string           `json:"created_at"`
 }

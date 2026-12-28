@@ -137,6 +137,9 @@ func normalisePod(pod *corev1.Pod, clusterID string) models.Pod {
 		containers = []models.PodContainer{}
 	}
 	initContainers, initRestarts := normaliseContainers(pod.Spec.InitContainers, pod.Status.InitContainerStatuses)
+	if initContainers == nil {
+		initContainers = []models.PodContainer{}
+	}
 
 	health, status := classifyPodHealth(pod)
 
@@ -303,7 +306,7 @@ func findCurrentUnhealthyReason(statuses []corev1.ContainerStatus) string {
 		if st.State.Waiting != nil && isUnhealthyWaitingReason(st.State.Waiting.Reason) {
 			return st.State.Waiting.Reason
 		}
-		if st.State.Terminated != nil && st.State.Terminated.Reason == reasonOOMKilled {
+		if t := st.State.Terminated; t != nil && t.ExitCode != 0 && t.Reason == reasonOOMKilled {
 			return reasonOOMKilled
 		}
 	}

@@ -49,6 +49,7 @@ const (
 				"limits": {"cpu": "1", "memory": "256Mi"}
 			}
 		}],
+		"init_containers": [],
 		"labels": {"app": "api"},
 		"created_at": "2026-01-02T03:04:05Z"
 	}`
@@ -119,8 +120,9 @@ func testPod() models.Pod {
 				Limits:   models.ResourceQuantities{CPU: "1", Memory: "256Mi"},
 			},
 		}},
-		Labels:    map[string]string{"app": "api"},
-		CreatedAt: &timestamp,
+		InitContainers: []models.PodContainer{},
+		Labels:         map[string]string{"app": "api"},
+		CreatedAt:      &timestamp,
 	}
 }
 
