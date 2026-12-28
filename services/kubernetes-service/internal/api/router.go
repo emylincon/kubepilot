@@ -16,6 +16,7 @@ const (
 	nodesPath             = "/api/v1/nodes"
 	podsPath              = "/api/v1/pods"
 	podDetailPath         = "/api/v1/pods/{namespace}/{name}"
+	podLogsPath           = "/api/v1/pods/{namespace}/{name}/logs"
 	deploymentsPath       = "/api/v1/deployments"
 	deploymentDetailPath  = "/api/v1/deployments/{namespace}/{name}"
 	deploymentHistoryPath = "/api/v1/deployments/{namespace}/{name}/history"
@@ -36,6 +37,7 @@ func NewRouter(
 	deploymentHandler *DeploymentHandler,
 	serviceHandler *ServiceHandler,
 	workloadHealthHandler *WorkloadHealthHandler,
+	podLogsHandler *PodLogsHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
@@ -67,6 +69,9 @@ func NewRouter(
 	}
 	if workloadHealthHandler != nil {
 		mux.HandleFunc("GET "+workloadHealthPath, workloadHealthHandler.GetWorkloadHealth)
+	}
+	if podLogsHandler != nil {
+		mux.HandleFunc("GET "+podLogsPath, podLogsHandler.GetPodLogs)
 	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {

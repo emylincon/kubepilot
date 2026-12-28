@@ -6,8 +6,8 @@ independently deployable application components behind a thin Nginx reverse prox
 > **Current status (Phase 1 in progress):** The Go Kubernetes service connects to one Kubernetes
 > cluster and implements `GET /api/v1/health`, `GET /api/v1/ready`, `GET /api/v1/cluster`,
 > `GET /api/v1/clusters`, `GET /api/v1/namespaces`, `GET /api/v1/nodes`, `GET /api/v1/pods`,
-> `GET /api/v1/pods/{namespace}/{name}`, `GET /api/v1/deployments`,
-> `GET /api/v1/deployments/{namespace}/{name}`,
+> `GET /api/v1/pods/{namespace}/{name}`, `GET /api/v1/pods/{namespace}/{name}/logs`,
+> `GET /api/v1/deployments`, `GET /api/v1/deployments/{namespace}/{name}`,
 > `GET /api/v1/deployments/{namespace}/{name}/history`, `GET /api/v1/services`,
 > `GET /api/v1/services/{namespace}/{name}/endpoints`, and `GET /api/v1/workloads/health`. It caches
 > Pods, Deployments, Nodes, and Events through informers; only Events are not exposed yet. The
@@ -21,8 +21,8 @@ independently deployable application components behind a thin Nginx reverse prox
 - [Service Boundaries](service-boundaries.md): component responsibilities, prohibitions, trust
   boundaries, and database table ownership.
 - [Data Flows](data-flows.md): request and streaming flows for cluster metadata, readiness, informer
-  caches, resource discovery and workload health, planned resource queries, AI investigations, and
-  human-approved remediation.
+  caches, resource discovery, container logs and workload health, planned resource queries, AI
+  investigations, and human-approved remediation.
 
 Related references:
 

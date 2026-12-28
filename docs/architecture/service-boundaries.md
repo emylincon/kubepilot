@@ -57,14 +57,14 @@ flowchart TB
 
   ui -->|"HTTP (static SPA today)"| proxy
   ui -.->|"API calls and SSE"| proxy
-  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes, pods, deployments, services,<br/>workload health today)"| k8s
+  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes, pods, container logs, deployments,<br/>services, workload health today)"| k8s
   proxy -->|"REST (health and readiness today)"| ai
 
   ai -.->|"Narrow typed tools (REST)"| k8s
   ai -.->|"Redacted prompts / untrusted output"| llm
   ai -.->|"Owned tables only"| db
 
-  k8s -->|"GET /version; list Namespaces, Services, ReplicaSets;<br/>get Endpoints; list/watch Pods, Deployments,<br/>Nodes, Events (kubeconfig or service account)"| cluster
+  k8s -->|"GET /version; list Namespaces, Services, ReplicaSets;<br/>get Endpoints, Pod logs; list/watch Pods, Deployments,<br/>Nodes, Events (kubeconfig or service account)"| cluster
   k8s -.->|"Read-only RBAC (Phases 1–5)<br/>Scoped writes (Phase 6+)"| cluster
   k8s -.->|"Bounded queries"| obs
   k8s -.->|"Owned tables only"| db
@@ -78,7 +78,8 @@ mounted service account. It returns fixed messages for Kubernetes API errors and
 mapped error code and status, so upstream error text does not reach clients or request logs.
 
 Its informers need only cluster-wide `list` and `watch` on Pods, Deployments, Nodes, and Events.
-On-demand requests need `list` on Namespaces, Services, and ReplicaSets, and `get` on Endpoints (see
+On-demand requests need `list` on Namespaces, Services, and ReplicaSets, and `get` on Endpoints and
+the `pods/log` subresource (see
 [Kubernetes authentication](../development/kubernetes-service.md#kubernetes-authentication)). None
 of them reads Secrets.
 
@@ -86,6 +87,13 @@ Pod responses include container state and termination messages as Kubernetes rep
 redaction. A workload can write its own termination message, and Kubernetes can fill it from the end
 of the container log, so treat these fields as untrusted and potentially sensitive. Pod responses do
 not include environment variables, volumes, or annotations.
+
+Container log responses return what the workload wrote, limited in size but without redaction. An
+application can log credentials or personal data, and an attacker who can influence its output can
+place prompt-injection text there. Treat the content as untrusted and potentially sensitive, and
+redact it before sending it to an external LLM. The Kubernetes service never writes log content to
+its own logs. The API has no authentication yet, so any client that can reach it can read the logs
+of any pod that the service's credentials can access.
 
 Deployment responses include condition messages as Kubernetes reports them, so treat those as
 untrusted too. Deployment and rollout history responses include container images but not the rest of

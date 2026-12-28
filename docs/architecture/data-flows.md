@@ -1,7 +1,7 @@
 # Data Flows
 
 This document describes the implemented cluster metadata, readiness, informer cache, resource
-discovery, and workload health flows, then KubePilot's three planned core data flows.
+discovery, container log, and workload health flows, then KubePilot's three planned core data flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
@@ -152,9 +152,9 @@ health rules and behaviour during an outage.
 
 ### Pod discovery and details
 
-Both pod endpoints read the Pod informer cache without a Kubernetes API call. The service classifies
-each pod's health before it applies the `status` filter, so the filter can match the assessed health
-or failure reason as well as the Kubernetes phase.
+The pod list and detail endpoints read the Pod informer cache without a Kubernetes API call. The
+service classifies each pod's health before it applies the `status` filter, so the filter can match
+the assessed health or failure reason as well as the Kubernetes phase.
 
 ```mermaid
 sequenceDiagram
@@ -193,6 +193,57 @@ sequenceDiagram
 
 Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend does not call them
 yet. See [Pods](../development/kubernetes-service.md#pods) for the classification rules.
+
+### Container log retrieval
+
+Container logs are read from the Kubernetes API on demand and are never cached. The service first
+checks the pod and container against the Pod informer cache, so a request for a missing target does
+not reach the Kubernetes API.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Client as API client
+  participant API as PodLogsHandler (internal/api)
+  participant Res as PodLogsService (internal/resources)
+  participant Cache as Pod cache (internal/watchers)
+  participant K8s as Kubernetes API
+
+  Note over Client,K8s: Returns 400 ErrorResponse if a query or path parameter is invalid
+  Note over Client,K8s: Returns 503 service_unavailable until all four caches have synced
+
+  Client->>API: GET /api/v1/pods/{namespace}/{name}/logs
+  API->>Res: GetPodLogs(namespace, name, query)
+  Res->>Cache: Get pod by namespace and name
+  Cache-->>Res: Pod or not found
+  Res->>Res: Resolve the container
+  alt Pod or container cannot be resolved
+    Res-->>API: ErrPodNotFound, ErrContainerNotFound, or ErrContainerRequired
+    API-->>Client: 404 pod_not_found or container_not_found, or 400 container_required
+  else Container resolved
+    Res->>K8s: Get logs (tail lines, 256 KiB + 1 byte, bounded by timeout)
+    alt Kubernetes returns logs
+      K8s-->>Res: Log stream
+      Res->>Res: Read at most 256 KiB + 1 byte, then truncate to 256 KiB
+      Res-->>API: PodLogs
+      API-->>Client: 200 logs, truncated, bytes_returned, cluster_id
+    else previous=true and Kubernetes returns 400 or 404
+      K8s--xRes: Error
+      Res-->>API: ErrPreviousLogsUnavailable
+      API-->>Client: 404 previous_logs_unavailable
+    else Any other error, timeout, or unreachable
+      K8s--xRes: Error or no response
+      Res-->>API: Error
+      API-->>Client: 401, 403, 404, 502, 503, or 504 ErrorResponse
+    end
+  end
+```
+
+The extra byte lets the service detect that output was truncated. Log content is untrusted, is
+returned without redaction, and is never written to service logs. Through the reverse proxy, the
+path uses the `/api/v1/` fallback. The frontend and AI service do not call it yet. See
+[Container logs](../development/kubernetes-service.md#container-logs) for parameters, limits, and
+error codes.
 
 ### Deployments, services and workload health
 
@@ -271,7 +322,7 @@ codes.
 ## 2. Resource queries (Planned — Phases 1, 2, and 4)
 
 This section covers the remaining resource endpoints and the frontend's use of them. The namespace,
-node, pod, deployment, service, and workload health endpoints in
+node, pod, container log, deployment, service, and workload health endpoints in
 [section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already implemented.
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
@@ -283,7 +334,8 @@ exclusively through the reverse proxy and the Go Kubernetes service.
   ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)), which the implemented list
   endpoints already use. See
   [Collection queries](../development/kubernetes-service.md#collection-queries).
-- Container logs are fetched on demand with bounded line and time limits.
+- The frontend will read container logs through the
+  [implemented log endpoint](#container-log-retrieval), which bounds lines, bytes, and request time.
 - Prometheus metrics and Loki logs are queried and normalised by the Go service before returning
   JSON to the browser.
 
@@ -316,7 +368,7 @@ sequenceDiagram
     Proxy->>Go: Forward request
     Go->>K8s: Fetch bounded container logs
     K8s-->>Go: Log excerpt
-    Go-->>UI: 200 OK (via Proxy)
+    Go-->>UI: 200 OK, bounded JSON excerpt (via Proxy)
 
     UI->>Proxy: Metrics / aggregated log query
     Proxy->>Go: Forward request

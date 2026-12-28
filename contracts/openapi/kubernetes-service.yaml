@@ -347,6 +347,93 @@ paths:
                   code: service_unavailable
                   message: Service is not ready to accept traffic.
                   request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+  /pods/{namespace}/{name}/logs:
+    get:
+      tags: [pods]
+      operationId: getPodLogs
+      summary: Retrieve bounded container logs for a Kubernetes pod
+      description: >-
+        Retrieves bounded container logs on demand from the Kubernetes API, with optional previous
+        container support for restarted or crashing containers. Enforces default (200) and maximum
+        (1000) `tail_lines`, a 256 KiB response byte limit, and the configured Kubernetes request
+        timeout. Raw container log content is never written to service logs.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespacePath'
+        - $ref: '#/components/parameters/PodNamePath'
+        - name: container
+          in: query
+          required: false
+          description: >-
+            Container name within the pod (regular, init, or ephemeral). Optional for
+            single-container pods; required for multi-container pods.
+          schema:
+            type: string
+            minLength: 1
+        - name: previous
+          in: query
+          required: false
+          description: Return logs from the previous terminated container instance when `true`.
+          schema:
+            type: boolean
+            default: false
+        - name: tail_lines
+          in: query
+          required: false
+          description: Number of trailing log lines to return (default 200, maximum 1000).
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 1000
+            default: 200
+        - name: since_seconds
+          in: query
+          required: false
+          description: Only return logs newer than this relative duration in seconds.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Bounded container log output.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PodLogs'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/KubernetesUnauthorized'
+        '403':
+          $ref: '#/components/responses/KubernetesForbidden'
+        '404':
+          description: >-
+            The pod (`pod_not_found`), container (`container_not_found`), or previous terminated
+            container logs (`previous_logs_unavailable`) could not be found, or Kubernetes returned
+            not found for a cached pod (`kubernetes_not_found`).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/KubernetesError'
+        '503':
+          $ref: '#/components/responses/KubernetesUnavailable'
+        '504':
+          $ref: '#/components/responses/KubernetesTimeout'
   /deployments:
     get:
       tags: [deployments]
@@ -719,7 +806,9 @@ components:
       description: >-
         One or more query or path parameters are invalid. Stable error codes: `invalid_query`,
         `invalid_namespace`, `invalid_pod_name`, `invalid_deployment_name`, `invalid_service_name`,
-        `invalid_label_selector`, `invalid_status`, `invalid_limit`, and `invalid_cursor`.
+        `invalid_label_selector`, `invalid_status`, `invalid_limit`, `invalid_cursor`,
+        `invalid_container`, `invalid_previous`, `invalid_tail_lines`, `invalid_since_seconds`, and
+        `container_required`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestID'
@@ -1185,6 +1274,48 @@ components:
           $ref: '#/components/schemas/ContainerTermination'
         resources:
           $ref: '#/components/schemas/ContainerResources'
+    PodLogs:
+      type: object
+      required:
+        - cluster_id
+        - namespace
+        - pod
+        - container
+        - previous
+        - logs
+        - truncated
+        - bytes_returned
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        namespace:
+          type: string
+          example: payments
+        pod:
+          type: string
+          example: payments-api-7f9b8c6d5-abcde
+        container:
+          type: string
+          example: payments-api
+        previous:
+          type: boolean
+          example: false
+        logs:
+          type: string
+          description: Bounded container log output (at most 262144 bytes).
+          example: "2026-01-02T03:04:05Z INFO starting server\n"
+        truncated:
+          type: boolean
+          description: >-
+            True when the scanned log output exceeded the 256 KiB byte limit; `logs` retains the
+            newest (trailing) 256 KiB trimmed to a valid UTF-8 boundary.
+          example: false
+        bytes_returned:
+          type: integer
+          minimum: 0
+          maximum: 262144
+          example: 43
     Pod:
       type: object
       required:
