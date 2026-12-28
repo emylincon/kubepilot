@@ -31,7 +31,7 @@ func (s *stubNodeService) ListNodes(
 
 func getNodes(service *stubNodeService, rawQuery string) *httptest.ResponseRecorder {
 	handler := api.NewNodeHandler(discardLogger(), service)
-	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, handler, nil)
+	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, handler, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, nodesPath+"?"+rawQuery, nil))
 	return rec

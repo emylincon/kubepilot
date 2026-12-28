@@ -19,6 +19,12 @@ tags:
     description: Kubernetes node discovery and health assessment.
   - name: pods
     description: Kubernetes pod discovery, details, and unhealthy pod classification.
+  - name: deployments
+    description: Kubernetes deployment discovery, details, and ReplicaSet rollout history.
+  - name: services
+    description: Kubernetes service discovery and endpoint inspection.
+  - name: workloads
+    description: Aggregate workload health summaries across informer caches.
 paths:
   /health:
     get:
@@ -341,8 +347,286 @@ paths:
                   code: service_unavailable
                   message: Service is not ready to accept traffic.
                   request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+  /deployments:
+    get:
+      tags: [deployments]
+      operationId: listDeployments
+      summary: List Kubernetes deployments from the informer cache
+      description: >-
+        Returns a paginated list of normalised Kubernetes deployments from the Deployment informer
+        cache, including assessed health, replica counts, strategy, container images, and
+        conditions, sorted by `(namespace, name)`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespaceQuery'
+        - $ref: '#/components/parameters/LabelSelectorQuery'
+        - $ref: '#/components/parameters/DeploymentStatusQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: Paginated list of normalised deployments from the informer cache.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/CacheNotSynced'
+  /deployments/{namespace}/{name}:
+    get:
+      tags: [deployments]
+      operationId: getDeployment
+      summary: Get details for a single Kubernetes deployment
+      description: >-
+        Returns the normalised representation of a single Kubernetes deployment from the
+        Deployment informer cache.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespacePath'
+        - $ref: '#/components/parameters/DeploymentNamePath'
+      responses:
+        '200':
+          description: Normalised deployment details from the informer cache.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deployment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/DeploymentNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/CacheNotSynced'
+  /deployments/{namespace}/{name}/history:
+    get:
+      tags: [deployments]
+      operationId: getDeploymentHistory
+      summary: Get ReplicaSet rollout history for a Kubernetes deployment
+      description: >-
+        Returns the ReplicaSet rollout revisions owned by the deployment, sorted by revision
+        number descending with the current revision marked.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespacePath'
+        - $ref: '#/components/parameters/DeploymentNamePath'
+      responses:
+        '200':
+          description: Rollout history for the deployment.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeploymentHistory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/KubernetesUnauthorized'
+        '403':
+          $ref: '#/components/responses/KubernetesForbidden'
+        '404':
+          $ref: '#/components/responses/DeploymentNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/KubernetesError'
+        '503':
+          description: >-
+            Either the Kubernetes resource caches have not completed their initial sync
+            (`service_unavailable`) or the Kubernetes API server is unreachable
+            (`kubernetes_unavailable`).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                cacheNotSynced:
+                  summary: Informer cache not synced
+                  value:
+                    error:
+                      code: service_unavailable
+                      message: Service is not ready to accept traffic.
+                      request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+                kubernetesUnavailable:
+                  summary: Kubernetes API unavailable
+                  value:
+                    error:
+                      code: kubernetes_unavailable
+                      message: The Kubernetes API is currently unavailable.
+                      request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+        '504':
+          $ref: '#/components/responses/KubernetesTimeout'
+  /services:
+    get:
+      tags: [services]
+      operationId: listServices
+      summary: List Kubernetes services
+      description: >-
+        Returns a paginated list of normalised Kubernetes services, sorted by `(namespace, name)`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespaceQuery'
+        - $ref: '#/components/parameters/LabelSelectorQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: Paginated list of normalised services.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/KubernetesUnauthorized'
+        '403':
+          $ref: '#/components/responses/KubernetesForbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/KubernetesError'
+        '503':
+          $ref: '#/components/responses/KubernetesUnavailable'
+        '504':
+          $ref: '#/components/responses/KubernetesTimeout'
+  /services/{namespace}/{name}/endpoints:
+    get:
+      tags: [services]
+      operationId: getServiceEndpoints
+      summary: Get endpoints for a Kubernetes service
+      description: >-
+        Returns the normalised ready and not-ready endpoint addresses and ports for a Kubernetes
+        service.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespacePath'
+        - $ref: '#/components/parameters/ServiceNamePath'
+      responses:
+        '200':
+          description: Normalised service endpoints.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceEndpoints'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/KubernetesUnauthorized'
+        '403':
+          $ref: '#/components/responses/KubernetesForbidden'
+        '404':
+          $ref: '#/components/responses/EndpointsNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/KubernetesError'
+        '503':
+          $ref: '#/components/responses/KubernetesUnavailable'
+        '504':
+          $ref: '#/components/responses/KubernetesTimeout'
+  /workloads/health:
+    get:
+      tags: [workloads]
+      operationId: getWorkloadHealth
+      summary: Get aggregate workload health summary
+      description: >-
+        Aggregates Pod and Deployment health counts from the informer caches across the cluster or
+        for a single namespace.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespaceQuery'
+      responses:
+        '200':
+          description: Aggregated workload health summary.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkloadHealthSummary'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/CacheNotSynced'
 components:
   parameters:
+    DeploymentStatusQuery:
+      name: status
+      in: query
+      required: false
+      description: >-
+        Case-insensitive exact match against deployment `health`: `healthy`, `degraded` or
+        `unhealthy`. Unrecognised values return an empty list. Blank or repeated values return
+        400 (`invalid_status`).
+      schema:
+        type: string
+        minLength: 1
+        pattern: '\S'
+        example: unhealthy
+    DeploymentNamePath:
+      name: name
+      in: path
+      required: true
+      description: Kubernetes deployment name (DNS-1123 subdomain).
+      schema:
+        type: string
+        maxLength: 253
+        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+        example: payments-api
+    ServiceNamePath:
+      name: name
+      in: path
+      required: true
+      description: Kubernetes service name (DNS-1123 subdomain).
+      schema:
+        type: string
+        maxLength: 253
+        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+        example: payments-api
     RequestID:
       name: X-Request-ID
       in: header
@@ -461,6 +745,50 @@ components:
             error:
               code: pod_not_found
               message: Pod payments/payments-api was not found.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    DeploymentNotFound:
+      description: The requested deployment was not found in the informer cache.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: deployment_not_found
+              message: Deployment payments/payments-api was not found.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    EndpointsNotFound:
+      description: The endpoints for the requested service were not found.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: endpoints_not_found
+              message: Endpoints for service payments/payments-api were not found.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    CacheNotSynced:
+      description: >-
+        The Kubernetes resource caches have not completed their initial sync. This includes
+        startup while the Kubernetes API is unreachable or denies access to a cached resource.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: service_unavailable
+              message: Service is not ready to accept traffic.
               request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
     MethodNotAllowed:
       description: The path exists but does not support the request method.
@@ -932,6 +1260,384 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Pod'
+    DeploymentCondition:
+      type: object
+      required: [type, status]
+      properties:
+        type:
+          type: string
+          example: Available
+        status:
+          type: string
+          example: 'True'
+        reason:
+          type: string
+          example: MinimumReplicasAvailable
+        message:
+          type: string
+          example: Deployment has minimum availability.
+        last_transition_time:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-01-02T03:04:05Z'
+    Deployment:
+      type: object
+      required:
+        - cluster_id
+        - name
+        - namespace
+        - replicas
+        - ready_replicas
+        - available_replicas
+        - updated_replicas
+        - unavailable_replicas
+        - health
+        - strategy
+        - images
+        - conditions
+        - labels
+        - created_at
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        name:
+          type: string
+          example: payments-api
+        namespace:
+          type: string
+          example: payments
+        replicas:
+          type: integer
+          format: int32
+          example: 3
+        ready_replicas:
+          type: integer
+          format: int32
+          example: 3
+        available_replicas:
+          type: integer
+          format: int32
+          example: 3
+        updated_replicas:
+          type: integer
+          format: int32
+          example: 3
+        unavailable_replicas:
+          type: integer
+          format: int32
+          example: 0
+        health:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+          example: healthy
+        strategy:
+          type: string
+          example: RollingUpdate
+        images:
+          type: array
+          items:
+            type: string
+          example:
+            - payments-api:1.2.0
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeploymentCondition'
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-01-02T03:04:05Z'
+    DeploymentListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedListResponse'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Deployment'
+    DeploymentRevision:
+      type: object
+      required:
+        - revision
+        - replica_set
+        - images
+        - replicas
+        - ready_replicas
+        - available_replicas
+        - is_current
+        - created_at
+      properties:
+        revision:
+          type: integer
+          format: int64
+          example: 3
+        replica_set:
+          type: string
+          example: payments-api-7f9b8c6d5
+        images:
+          type: array
+          items:
+            type: string
+        replicas:
+          type: integer
+          format: int32
+          example: 3
+        ready_replicas:
+          type: integer
+          format: int32
+          example: 3
+        available_replicas:
+          type: integer
+          format: int32
+          example: 3
+        is_current:
+          type: boolean
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-01-02T03:04:05Z'
+    DeploymentHistory:
+      type: object
+      required:
+        - cluster_id
+        - deployment
+        - namespace
+        - current_revision
+        - revisions
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        deployment:
+          type: string
+          example: payments-api
+        namespace:
+          type: string
+          example: payments
+        current_revision:
+          type: integer
+          format: int64
+          example: 3
+        revisions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeploymentRevision'
+    ServicePort:
+      type: object
+      required: [protocol, port, target_port]
+      properties:
+        name:
+          type: string
+          example: http
+        protocol:
+          type: string
+          example: TCP
+        port:
+          type: integer
+          format: int32
+          example: 80
+        target_port:
+          type: string
+          example: '8080'
+        node_port:
+          type: integer
+          format: int32
+          example: 30080
+    Service:
+      type: object
+      required:
+        - cluster_id
+        - name
+        - namespace
+        - type
+        - cluster_ip
+        - external_ips
+        - ports
+        - selector
+        - labels
+        - created_at
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        name:
+          type: string
+          example: payments-api
+        namespace:
+          type: string
+          example: payments
+        type:
+          type: string
+          example: ClusterIP
+        cluster_ip:
+          type: string
+          example: 10.96.0.10
+        external_ips:
+          type: array
+          items:
+            type: string
+        ports:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServicePort'
+        selector:
+          type: object
+          additionalProperties:
+            type: string
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-01-02T03:04:05Z'
+    ServiceListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedListResponse'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Service'
+    EndpointAddress:
+      type: object
+      required: [ip]
+      properties:
+        ip:
+          type: string
+          example: 10.244.0.12
+        node_name:
+          type: string
+          example: kubepilot-worker
+    EndpointPort:
+      type: object
+      required: [port, protocol]
+      properties:
+        name:
+          type: string
+          example: http
+        port:
+          type: integer
+          format: int32
+          example: 8080
+        protocol:
+          type: string
+          example: TCP
+    EndpointSubset:
+      type: object
+      required: [addresses, not_ready_addresses, ports]
+      properties:
+        addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointAddress'
+        not_ready_addresses:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointAddress'
+        ports:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointPort'
+    ServiceEndpoints:
+      type: object
+      required:
+        - cluster_id
+        - service_name
+        - namespace
+        - ready_addresses
+        - not_ready_addresses
+        - subsets
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        service_name:
+          type: string
+          example: payments-api
+        namespace:
+          type: string
+          example: payments
+        ready_addresses:
+          type: integer
+          example: 2
+        not_ready_addresses:
+          type: integer
+          example: 0
+        subsets:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointSubset'
+    PodHealthCounts:
+      type: object
+      required: [total, healthy, degraded, unhealthy, unknown]
+      properties:
+        total:
+          type: integer
+          example: 10
+        healthy:
+          type: integer
+          example: 8
+        degraded:
+          type: integer
+          example: 1
+        unhealthy:
+          type: integer
+          example: 1
+        unknown:
+          type: integer
+          example: 0
+    DeploymentHealthCounts:
+      type: object
+      required: [total, healthy, degraded, unhealthy]
+      properties:
+        total:
+          type: integer
+          example: 4
+        healthy:
+          type: integer
+          example: 3
+        degraded:
+          type: integer
+          example: 1
+        unhealthy:
+          type: integer
+          example: 0
+    WorkloadHealthSummary:
+      type: object
+      required:
+        - cluster_id
+        - overall_health
+        - pods
+        - deployments
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        namespace:
+          type: string
+          example: payments
+        overall_health:
+          type: string
+          enum: [healthy, degraded, unhealthy]
+          example: unhealthy
+        pods:
+          $ref: '#/components/schemas/PodHealthCounts'
+        deployments:
+          $ref: '#/components/schemas/DeploymentHealthCounts'
     PaginatedListResponse:
       description: >-
         Reusable paginated collection envelope shared by resource list endpoints. Endpoint-specific

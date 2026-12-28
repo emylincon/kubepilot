@@ -12,6 +12,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	clientgo "k8s.io/client-go/kubernetes"
+
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/api"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/config"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
@@ -65,8 +70,38 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 	nodeHandler := api.NewNodeHandler(logger, nodeService)
 	podService := resources.NewPodService(watcherManager.Pods(), watcherManager, cfg.ClusterID)
 	podHandler := api.NewPodHandler(logger, podService)
+	deploymentService := resources.NewDeploymentService(
+		watcherManager.Deployments(),
+		replicaSetClientAdapter{clientset: k8sClient.Clientset()},
+		watcherManager,
+		cfg.ClusterID,
+		cfg.KubernetesRequestTimeout(),
+	)
+	deploymentHandler := api.NewDeploymentHandler(logger, deploymentService)
+	serviceService := resources.NewServiceService(
+		serviceClientAdapter{clientset: k8sClient.Clientset()},
+		endpointsClientAdapter{clientset: k8sClient.Clientset()},
+		cfg.ClusterID,
+		cfg.KubernetesRequestTimeout(),
+	)
+	serviceHandler := api.NewServiceHandler(logger, serviceService)
+	workloadHealthService := resources.NewWorkloadHealthService(
+		watcherManager.Pods(), watcherManager.Deployments(), watcherManager, cfg.ClusterID,
+	)
+	workloadHealthHandler := api.NewWorkloadHealthHandler(logger, workloadHealthService)
 	server := &http.Server{
-		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler, namespaceHandler, nodeHandler, podHandler),
+		Handler: api.NewRouter(
+			logger,
+			cfg.ClusterID,
+			readiness,
+			clusterHandler,
+			namespaceHandler,
+			nodeHandler,
+			podHandler,
+			deploymentHandler,
+			serviceHandler,
+			workloadHealthHandler,
+		),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		ReadTimeout:       cfg.ReadTimeout(),
 		WriteTimeout:      cfg.WriteTimeout(),
@@ -99,4 +134,32 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 func newLogger(output io.Writer, level slog.Level) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(output, &slog.HandlerOptions{Level: level})).
 		With(slog.String("service", config.ServiceName))
+}
+
+type replicaSetClientAdapter struct {
+	clientset clientgo.Interface
+}
+
+func (a replicaSetClientAdapter) List(ctx context.Context, namespace string, opts metav1.ListOptions) (*appsv1.ReplicaSetList, error) {
+	return a.clientset.AppsV1().ReplicaSets(namespace).List(ctx, opts)
+}
+
+type serviceClientAdapter struct {
+	clientset clientgo.Interface
+}
+
+func (a serviceClientAdapter) List(ctx context.Context, namespace string, opts metav1.ListOptions) (*corev1.ServiceList, error) {
+	return a.clientset.CoreV1().Services(namespace).List(ctx, opts)
+}
+
+type endpointsClientAdapter struct {
+	clientset clientgo.Interface
+}
+
+func (a endpointsClientAdapter) Get(
+	ctx context.Context,
+	namespace, name string,
+	opts metav1.GetOptions,
+) (*corev1.Endpoints, error) { //nolint:staticcheck // core/v1 Endpoints backs GET /api/v1/services/{namespace}/{name}/endpoints in Phase 1.
+	return a.clientset.CoreV1().Endpoints(namespace).Get(ctx, name, opts)
 }
