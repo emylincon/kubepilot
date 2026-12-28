@@ -355,8 +355,9 @@ paths:
       description: >-
         Retrieves bounded container logs on demand from the Kubernetes API, with optional previous
         container support for restarted or crashing containers. Enforces default (200) and maximum
-        (1000) `tail_lines`, a 256 KiB response byte limit, and the configured Kubernetes request
-        timeout. Raw container log content is never written to service logs.
+        (1000) `tail_lines`, a 256 KiB response byte limit (scanning up to 4 MiB from the upstream
+        log stream to retain the newest output), and the configured Kubernetes request timeout. Raw
+        container log content is never written to service logs.
       security: []
       parameters:
         - $ref: '#/components/parameters/RequestID'
@@ -391,11 +392,12 @@ paths:
         - name: since_seconds
           in: query
           required: false
-          description: Only return logs newer than this relative duration in seconds.
+          description: Only return logs newer than this relative duration in seconds (1 to 31536000).
           schema:
             type: integer
             format: int64
             minimum: 1
+            maximum: 31536000
       responses:
         '200':
           description: Bounded container log output.
@@ -431,7 +433,32 @@ paths:
         '502':
           $ref: '#/components/responses/KubernetesError'
         '503':
-          $ref: '#/components/responses/KubernetesUnavailable'
+          description: >-
+            Either the Kubernetes resource caches have not completed their initial sync
+            (`service_unavailable`) or the Kubernetes API server is unreachable
+            (`kubernetes_unavailable`).
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                cacheNotSynced:
+                  summary: Informer cache not synced
+                  value:
+                    error:
+                      code: service_unavailable
+                      message: Service is not ready to accept traffic.
+                      request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+                kubernetesUnavailable:
+                  summary: Kubernetes API unavailable
+                  value:
+                    error:
+                      code: kubernetes_unavailable
+                      message: The Kubernetes API is currently unavailable.
+                      request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
         '504':
           $ref: '#/components/responses/KubernetesTimeout'
   /deployments:

@@ -220,8 +220,15 @@ func parsePodLogsQueryOrWriteError(
 			return models.PodLogsQuery{}, false
 		}
 		parsed, err := strconv.ParseInt(strings.TrimSpace(vals[0]), 10, 64)
-		if err != nil || parsed < 1 {
-			writeError(w, r, logger, http.StatusBadRequest, errCodeInvalidSinceSeconds, "Query parameter 'since_seconds' must be a positive integer.")
+		if err != nil || parsed < 1 || parsed > resources.MaxLogSinceSeconds {
+			writeError(
+				w,
+				r,
+				logger,
+				http.StatusBadRequest,
+				errCodeInvalidSinceSeconds,
+				fmt.Sprintf("Query parameter 'since_seconds' must be an integer between 1 and %d.", resources.MaxLogSinceSeconds),
+			)
 			return models.PodLogsQuery{}, false
 		}
 		query.SinceSeconds = &parsed

@@ -25,6 +25,9 @@ const (
 	// MaxLogScanBytes is the maximum number of bytes read from the Kubernetes log stream
 	// when retaining the trailing MaxLogBytes of output (4 MiB).
 	MaxLogScanBytes = 4 * 1024 * 1024
+	// MaxLogSinceSeconds is the maximum relative duration allowed for since_seconds (1 year).
+	// Bounding it prevents nanosecond time.Duration overflow in kubelet.
+	MaxLogSinceSeconds = 365 * 24 * 60 * 60
 )
 
 var (

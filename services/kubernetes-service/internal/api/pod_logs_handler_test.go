@@ -123,6 +123,7 @@ func TestPodLogsEndpointPassesQueryToService(t *testing.T) {
 		{"minimum tail lines", "?tail_lines=1", models.PodLogsQuery{TailLines: 1}},
 		{"maximum tail lines", "?tail_lines=1000", models.PodLogsQuery{TailLines: 1000}},
 		{"minimum since seconds", "?since_seconds=1", models.PodLogsQuery{TailLines: 200, SinceSeconds: sinceSeconds(1)}},
+		{"maximum since seconds", fmt.Sprintf("?since_seconds=%d", resources.MaxLogSinceSeconds), models.PodLogsQuery{TailLines: 200, SinceSeconds: sinceSeconds(resources.MaxLogSinceSeconds)}},
 	}
 
 	for _, tc := range tests {
@@ -199,6 +200,7 @@ func TestPodLogsEndpointRejectsInvalidRequest(t *testing.T) {
 		{"negative since seconds", podLogsPath + "?since_seconds=-1", "invalid_since_seconds"},
 		{"non-numeric since seconds", podLogsPath + "?since_seconds=1h", "invalid_since_seconds"},
 		{"overflowing since seconds", podLogsPath + "?since_seconds=9223372036854775808", "invalid_since_seconds"},
+		{"since seconds above max", fmt.Sprintf("%s?since_seconds=%d", podLogsPath, resources.MaxLogSinceSeconds+1), "invalid_since_seconds"},
 		{"repeated since seconds", podLogsPath + "?since_seconds=60&since_seconds=60", "invalid_since_seconds"},
 	}
 

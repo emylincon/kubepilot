@@ -221,10 +221,10 @@ sequenceDiagram
     Res-->>API: ErrPodNotFound, ErrContainerNotFound, or ErrContainerRequired
     API-->>Client: 404 pod_not_found or container_not_found, or 400 container_required
   else Container resolved
-    Res->>K8s: Get logs (tail lines, 256 KiB + 1 byte, bounded by timeout)
+    Res->>K8s: Get logs (tail lines, up to 4 MiB scan cap, bounded by timeout)
     alt Kubernetes returns logs
       K8s-->>Res: Log stream
-      Res->>Res: Read at most 256 KiB + 1 byte, then truncate to 256 KiB
+      Res->>Res: Scan up to 4 MiB, keep newest 256 KiB on UTF-8 boundary
       Res-->>API: PodLogs
       API-->>Client: 200 logs, truncated, bytes_returned, cluster_id
     else previous=true and Kubernetes returns 400 or 404
@@ -239,9 +239,10 @@ sequenceDiagram
   end
 ```
 
-The extra byte lets the service detect that output was truncated. Log content is untrusted, is
-returned without redaction, and is never written to service logs. Through the reverse proxy, the
-path uses the `/api/v1/` fallback. The frontend and AI service do not call it yet. See
+When scanned output exceeds 256 KiB, `truncated` is `true` and `logs` keeps the newest 256 KiB
+trimmed to a valid UTF-8 boundary. Log content is untrusted, is returned without redaction, and is
+never written to service logs. Through the reverse proxy, the path uses the `/api/v1/` fallback. The
+frontend and AI service do not call it yet. See
 [Container logs](../development/kubernetes-service.md#container-logs) for parameters, limits, and
 error codes.
 
