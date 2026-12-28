@@ -3,7 +3,7 @@
 The Go service in `services/kubernetes-service/` owns all Kubernetes, Prometheus and Loki access
 (see [ADR 0001](../decisions/0001-service-boundaries.md)). It currently connects to one Kubernetes
 cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness,
-cluster metadata, namespaces and nodes. No endpoint returns the cached Pods, Deployments or Events
+cluster metadata, namespaces, nodes and pods. No endpoint returns the cached Deployments or Events
 yet. Prometheus and Loki access is planned.
 
 ## Prerequisites
@@ -52,6 +52,8 @@ curl -i http://localhost:8080/api/v1/cluster
 curl -i http://localhost:8080/api/v1/clusters
 curl -i http://localhost:8080/api/v1/namespaces
 curl -i "http://localhost:8080/api/v1/nodes?limit=10"
+curl -i "http://localhost:8080/api/v1/pods?namespace=kube-system&limit=10"
+curl -i "http://localhost:8080/api/v1/pods?status=unhealthy"
 ```
 
 `make dev` runs the service in Docker Compose instead, with a kubeconfig that `make cluster-create`
@@ -114,8 +116,8 @@ default Kubernetes RBAC lets every client read. The repository does not include 
 all namespaces. Each informer loads the existing objects, then watches for changes. Go code reads
 the caches through the `Manager` listers: `Pods()`, `Deployments()`, `Nodes()` and `Events()`. Treat
 the returned objects as read-only, because they are shared with the cache. `internal/resources/`
-reads the Node cache for [`/api/v1/nodes`](#namespaces-and-nodes); the other caches have no readers
-yet.
+reads the Node cache for [`/api/v1/nodes`](#namespaces-and-nodes) and the Pod cache for
+[`/api/v1/pods`](#pods); the Deployment and Event caches have no readers yet.
 
 - **Startup:** informers start after the HTTP listener binds and sync in the background. The service
   does not wait for them before serving; `/api/v1/ready` returns 503 until all four have synced.
@@ -151,6 +153,8 @@ requests from the [API contract viewer](local-stack.md#api-contract-viewer).
   current time. `/api/v1/clusters` returns the same object in a `clusters` array.
 - `/api/v1/namespaces` and `/api/v1/nodes` return paginated lists. See
   [Namespaces and nodes](#namespaces-and-nodes).
+- `/api/v1/pods` returns a paginated list of pods, and `/api/v1/pods/{namespace}/{name}` returns one
+  pod. See [Pods](#pods).
 - Send `X-Request-ID` to correlate a request with its logs. The service returns the ID it used, and
   replaces a missing or invalid value with a generated UUID.
 
@@ -185,10 +189,61 @@ A cordoned node is therefore `degraded` even if it has no faults; check `schedul
 cases apart. `roles` comes from `node-role.kubernetes.io/<role>` labels and the legacy
 `kubernetes.io/role` label, and is `[]` when neither is set.
 
+### Pods
+
+`internal/resources/pod_service.go` reads the Pod [informer cache](#informer-caches), converts pods
+to API models and classifies their health. Neither endpoint calls the Kubernetes API. As with nodes,
+both return 503 `service_unavailable` until all four caches have synced, then keep returning the
+last known pods during a Kubernetes API outage.
+
+- `/api/v1/pods` sorts by namespace, then name. It accepts every
+  [collection parameter](#collection-queries), plus `status`.
+- `/api/v1/pods/{namespace}/{name}` returns one pod in the same format as a list item. It returns
+  404 `pod_not_found` if the pod is not in the cache, and 400 `invalid_namespace` or
+  `invalid_pod_name` if a path segment is not a valid Kubernetes name.
+
+`status` is a case-insensitive exact match against a pod's `health`, `phase` or `status` field. For
+example, `status=unhealthy` finds every unhealthy pod and `status=CrashLoopBackOff` finds one kind
+of failure. An unrecognised value returns an empty list, not an error. A blank or repeated `status`
+returns 400 `invalid_status`.
+
+The first matching row determines a pod's `health` and `status`:
+
+| Pod state                                                                     | `health`    | `status`             |
+| ----------------------------------------------------------------------------- | ----------- | -------------------- |
+| A container is waiting with a failure reason or terminated with `OOMKilled`   | `unhealthy` | The container reason |
+| Phase is `Succeeded`                                                          | `healthy`   | `Succeeded`          |
+| An active container's last termination was `OOMKilled`                        | `unhealthy` | `OOMKilled`          |
+| Phase is `Running`, every container is ready and `PodReady` is not false/unk. | `healthy`   | `Running`            |
+| Phase is `Running` and a container or `PodReady` condition is not ready       | `degraded`  | `Running`            |
+| Phase is `Pending`                                                            | `unhealthy` | `Pending`            |
+| Phase is `Failed`                                                             | `unhealthy` | `Failed`             |
+| Phase is `Unknown` or missing                                                 | `unknown`   | `Unknown`            |
+
+The waiting reasons treated as failures are `CrashLoopBackOff`, `ImagePullBackOff`, `ErrImagePull`,
+`CreateContainerConfigError`, `CreateContainerError`, `RunContainerError` and `InvalidImageName`.
+Current container failures (init containers first, then regular containers) always take precedence
+over a past `OOMKilled` termination.
+
+Keep these cases in mind when you read the results:
+
+- **Recovered `OOMKilled` containers:** an active container whose last termination was `OOMKilled`
+  keeps its pod `unhealthy`, even after it restarts and becomes ready. Completed work (`Succeeded`
+  pods and init containers that exited with code `0`) is not flagged as unhealthy for a past OOM
+  retry. Check `ready` and `termination.finished_at` to tell a past failure from a current one.
+- **Memory-related crash loops:** a container that is waiting in `CrashLoopBackOff` after running
+  out of memory has the status `CrashLoopBackOff`. Its `termination.reason` is still `OOMKilled`.
+- **Starting pods:** every `Pending` pod is `unhealthy`, including one that is still starting
+  normally.
+
+`restart_count` on a pod is the total for its containers and init containers. `node_name` is empty
+until the pod is scheduled, and an unset CPU or memory request or limit is an empty string.
+
 ### Collection queries
 
-`/api/v1/namespaces` and `/api/v1/nodes` share the query parameters, errors and response envelope
-below, and later resource list endpoints will too. `/api/v1/clusters` is not paginated. See
+`/api/v1/namespaces`, `/api/v1/nodes` and `/api/v1/pods` share the query parameters, errors and
+response envelope below, and later resource list endpoints will too. `/api/v1/pods` also accepts
+[`status`](#pods). `/api/v1/clusters` is not paginated. See
 [ADR 0005](../decisions/0005-resource-pagination-and-filtering.md) for the reasoning.
 
 | Parameter        | Default        | Accepted values                                 | Error code (status 400)  |
@@ -201,9 +256,9 @@ below, and later resource list endpoints will too. `/api/v1/clusters` is not pag
 Namespaces and nodes are cluster-scoped, so their endpoints do not filter by `namespace`. The shared
 parser still rejects an invalid value.
 
-An empty parameter counts as omitted. URL-encode selectors, for example
+An empty parameter in the table counts as omitted. URL-encode selectors, for example
 `label_selector=env%20in%20(prod,staging)`. If several parameters are invalid, the response reports
-only the first, in the order of the table.
+only the first, in the order of the table; `status` is checked last.
 
 A page has this format, where the fields of each item depend on the endpoint:
 
@@ -217,9 +272,9 @@ A page has this format, where the fields of each item depend on the endpoint:
 ```
 
 `items` is `[]` when nothing matches, and `next_cursor` is omitted on the last page. To read every
-page, repeat the request with `cursor` set to `next_cursor` until it is absent. Keep `namespace` and
-`label_selector` unchanged: the cursor does not record them, so the service cannot detect a change.
-Clients must not parse or build cursors.
+page, repeat the request with `cursor` set to `next_cursor` until it is absent. Keep `namespace`,
+`label_selector` and `status` unchanged: the cursor does not record them, so the service cannot
+detect a change. Clients must not parse or build cursors.
 
 To add a list endpoint:
 
@@ -239,8 +294,8 @@ To add a list endpoint:
 ### Kubernetes API errors
 
 The cluster and namespace endpoints return the shared error format with one of these codes when a
-Kubernetes API call fails. `/api/v1/ready` always uses `service_unavailable` instead, and
-`/api/v1/nodes` uses it while the caches are unsynced.
+Kubernetes API call fails. `/api/v1/ready` always uses `service_unavailable` instead, and the node
+and pod endpoints use it while the caches are unsynced.
 
 | Status | Code                      | Cause                                            |
 | ------ | ------------------------- | ------------------------------------------------ |

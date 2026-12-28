@@ -57,7 +57,7 @@ flowchart TB
 
   ui -->|"HTTP (static SPA today)"| proxy
   ui -.->|"API calls and SSE"| proxy
-  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes today)"| k8s
+  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes, pods today)"| k8s
   proxy -->|"REST (health and readiness today)"| ai
 
   ai -.->|"Narrow typed tools (REST)"| k8s
@@ -81,6 +81,11 @@ Its informers need only cluster-wide `list` and `watch` on Pods, Deployments, No
 namespace discovery needs `list` on Namespaces (see
 [Kubernetes authentication](../development/kubernetes-service.md#kubernetes-authentication)).
 Neither reads Secrets.
+
+Pod responses include container state and termination messages as Kubernetes reports them, without
+redaction. A workload can write its own termination message, and Kubernetes can fill it from the end
+of the container log, so treat these fields as untrusted and potentially sensitive. Pod responses do
+not include environment variables, volumes, or annotations.
 
 In Docker Compose, only the `kubernetes-service` container mounts the kubeconfig, read-only. That
 file holds Kind's administrator credentials for the local cluster, so least-privilege RBAC is not

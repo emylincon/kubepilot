@@ -48,7 +48,7 @@ func newClusterRouter(readiness api.ReadinessChecker, cluster *stubCluster) http
 	clusterHandler := api.NewClusterHandler(discardLogger(), "kind-local", "Local Kind", cluster)
 	namespaceHandler := api.NewNamespaceHandler(discardLogger(), &stubNamespaceService{})
 	nodeHandler := api.NewNodeHandler(discardLogger(), &stubNodeService{})
-	return api.NewRouter(discardLogger(), "kind-local", readiness, clusterHandler, namespaceHandler, nodeHandler)
+	return api.NewRouter(discardLogger(), "kind-local", readiness, clusterHandler, namespaceHandler, nodeHandler, nil)
 }
 
 // assertSafeError checks the error code and that no upstream detail is exposed.

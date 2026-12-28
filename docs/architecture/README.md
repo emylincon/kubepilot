@@ -5,20 +5,20 @@ independently deployable application components behind a thin Nginx reverse prox
 
 > **Current status (Phase 1 in progress):** The Go Kubernetes service connects to one Kubernetes
 > cluster and implements `GET /api/v1/health`, `GET /api/v1/ready`, `GET /api/v1/cluster`,
-> `GET /api/v1/clusters`, `GET /api/v1/namespaces`, and `GET /api/v1/nodes`. It caches Pods,
-> Deployments, Nodes, and Events through informers, but only Nodes are exposed so far. The Python AI
-> service is a scaffold that implements health and readiness only. The React frontend is a layout
-> shell that makes no API calls. PostgreSQL (`pgvector`) runs in Docker Compose, but
-> `database/migrations/` does not exist yet and no service connects to PostgreSQL, Prometheus, Loki,
-> or an LLM provider.
+> `GET /api/v1/clusters`, `GET /api/v1/namespaces`, `GET /api/v1/nodes`, `GET /api/v1/pods`, and
+> `GET /api/v1/pods/{namespace}/{name}`. It caches Pods, Deployments, Nodes, and Events through
+> informers, but only Nodes and Pods are exposed so far. The Python AI service is a scaffold that
+> implements health and readiness only. The React frontend is a layout shell that makes no API
+> calls. PostgreSQL (`pgvector`) runs in Docker Compose, but `database/migrations/` does not exist
+> yet and no service connects to PostgreSQL, Prometheus, Loki, or an LLM provider.
 
 ## Documents in this section
 
 - [Service Boundaries](service-boundaries.md): component responsibilities, prohibitions, trust
   boundaries, and database table ownership.
 - [Data Flows](data-flows.md): request and streaming flows for cluster metadata, readiness, informer
-  caches, namespace and node discovery, resource queries, AI investigations, and human-approved
-  remediation.
+  caches, namespace, node, and pod discovery, resource queries, AI investigations, and
+  human-approved remediation.
 
 Related references:
 
@@ -98,20 +98,20 @@ The proxy forwards `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, 
 to upstreams. Both backend services validate `X-Request-ID` (or generate a UUID when absent or
 invalid) and echo it in response headers and structured logs.
 
-| Nginx `location`            | Upstream target                                | Proxy behaviour                                                                         | Backend status                                                                                                        |
-| --------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `= /api/v1/ai/health`       | `http://ai-service:8082/api/v1/health`         | Exact match; rewrites path                                                              | Implemented                                                                                                           |
-| `= /api/v1/ai/ready`        | `http://ai-service:8082/api/v1/ready`          | Exact match; rewrites path                                                              | Implemented                                                                                                           |
-| `= /api/v1/k8s/health`      | `http://kubernetes-service:8080/api/v1/health` | Exact match; rewrites path                                                              | Implemented                                                                                                           |
-| `= /api/v1/k8s/ready`       | `http://kubernetes-service:8080/api/v1/ready`  | Exact match; rewrites path                                                              | Implemented                                                                                                           |
-| `^~ /api/v1/investigations` | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                                                    |
-| `^~ /api/v1/chat`           | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                                                    |
-| `^~ /api/v1/conversations`  | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                                                    |
-| `/api/v1/`                  | `http://kubernetes-service:8080`               | Default API fallback; HTTP/1.1                                                          | `/health`, `/ready`, `/cluster`, `/clusters`, `/namespaces`, `/nodes` implemented; other resources planned (Phase 1+) |
-| `= /docs`                   | None (redirect)                                | 301 to `/docs/`                                                                         | Dev-only                                                                                                              |
-| `^~ /docs/openapi/`         | None (static files)                            | Serves `contracts/openapi/` with `Cache-Control: no-store`                              | Dev-only                                                                                                              |
-| `^~ /docs/`                 | None (static files)                            | Serves the Swagger UI page from `infrastructure/local/proxy/docs/`                      | Dev-only                                                                                                              |
-| `/`                         | `http://frontend:8080`                         | HTTP/1.1; frontend Nginx serves SPA with `try_files $uri $uri/ /index.html`             | Implemented                                                                                                           |
+| Nginx `location`            | Upstream target                                | Proxy behaviour                                                                         | Backend status                                                                                                                 |
+| --------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `= /api/v1/ai/health`       | `http://ai-service:8082/api/v1/health`         | Exact match; rewrites path                                                              | Implemented                                                                                                                    |
+| `= /api/v1/ai/ready`        | `http://ai-service:8082/api/v1/ready`          | Exact match; rewrites path                                                              | Implemented                                                                                                                    |
+| `= /api/v1/k8s/health`      | `http://kubernetes-service:8080/api/v1/health` | Exact match; rewrites path                                                              | Implemented                                                                                                                    |
+| `= /api/v1/k8s/ready`       | `http://kubernetes-service:8080/api/v1/ready`  | Exact match; rewrites path                                                              | Implemented                                                                                                                    |
+| `^~ /api/v1/investigations` | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                                                             |
+| `^~ /api/v1/chat`           | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                                                             |
+| `^~ /api/v1/conversations`  | `http://ai-service:8082`                       | HTTP/1.1, `Connection ""`, `proxy_buffering off`, `proxy_cache off`, 3600s read timeout | Planned (Phase 3+)                                                                                                             |
+| `/api/v1/`                  | `http://kubernetes-service:8080`               | Default API fallback; HTTP/1.1                                                          | `/health`, `/ready`, `/cluster`, `/clusters`, `/namespaces`, `/nodes`, `/pods` implemented; other resources planned (Phase 1+) |
+| `= /docs`                   | None (redirect)                                | 301 to `/docs/`                                                                         | Dev-only                                                                                                                       |
+| `^~ /docs/openapi/`         | None (static files)                            | Serves `contracts/openapi/` with `Cache-Control: no-store`                              | Dev-only                                                                                                                       |
+| `^~ /docs/`                 | None (static files)                            | Serves the Swagger UI page from `infrastructure/local/proxy/docs/`                      | Dev-only                                                                                                                       |
+| `/`                         | `http://frontend:8080`                         | HTTP/1.1; frontend Nginx serves SPA with `try_files $uri $uri/ /index.html`             | Implemented                                                                                                                    |
 
 The proxy resolves `kubernetes-service` at request time through Docker's DNS, so it starts even when
 that service is down. Kubernetes routes then return 502, while the frontend and AI routes keep

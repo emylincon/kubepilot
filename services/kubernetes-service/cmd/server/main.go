@@ -63,8 +63,10 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 	namespaceHandler := api.NewNamespaceHandler(logger, namespaceService)
 	nodeService := resources.NewNodeService(watcherManager.Nodes(), watcherManager, cfg.ClusterID)
 	nodeHandler := api.NewNodeHandler(logger, nodeService)
+	podService := resources.NewPodService(watcherManager.Pods(), watcherManager, cfg.ClusterID)
+	podHandler := api.NewPodHandler(logger, podService)
 	server := &http.Server{
-		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler, namespaceHandler, nodeHandler),
+		Handler:           api.NewRouter(logger, cfg.ClusterID, readiness, clusterHandler, namespaceHandler, nodeHandler, podHandler),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		ReadTimeout:       cfg.ReadTimeout(),
 		WriteTimeout:      cfg.WriteTimeout(),

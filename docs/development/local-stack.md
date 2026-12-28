@@ -262,8 +262,8 @@ docker compose build
   [recreated once](#existing-kind-clusters). On Linux, see
   [Run the service on the host](#run-the-service-on-the-host).
 - **`/api/v1/k8s/ready` returns 503 but `/api/v1/cluster` returns 200:** the informer caches have
-  not synced, or the service is shutting down. While they are unsynced, `/api/v1/nodes` also
-  returns 503. See [Informer caches](kubernetes-service.md#informer-caches).
+  not synced, or the service is shutting down. While they are unsynced, `/api/v1/nodes` and
+  `/api/v1/pods` also return 503. See [Informer caches](kubernetes-service.md#informer-caches).
 - **Port 3000 is in use:** run `PROXY_PORT=3001 make dev` and open that port instead.
 - **`/docs` is blank:** the browser cannot load Swagger UI from `unpkg.com`. Check your internet
   access and any content blocker.
