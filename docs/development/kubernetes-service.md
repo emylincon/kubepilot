@@ -281,7 +281,7 @@ request.
 | `container`     | The pod's only regular container | Name of a regular, init or ephemeral container               | `invalid_container`     |
 | `previous`      | `false`                          | `true` or `false`; `true` reads the last terminated instance | `invalid_previous`      |
 | `tail_lines`    | `200`                            | Integer from 1 to 1000                                       | `invalid_tail_lines`    |
-| `since_seconds` | No time limit                    | Positive integer                                             | `invalid_since_seconds` |
+| `since_seconds` | No time limit                    | Integer from 1 to 31536000 (one year)                        | `invalid_since_seconds` |
 
 Unlike [collection parameters](#collection-queries), an empty value is an error, as is a repeated
 parameter. If a pod has more than one regular container, `container` is required. Init and ephemeral
