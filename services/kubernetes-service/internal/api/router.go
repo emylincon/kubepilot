@@ -14,6 +14,8 @@ const (
 	clustersPath   = "/api/v1/clusters"
 	namespacesPath = "/api/v1/namespaces"
 	nodesPath      = "/api/v1/nodes"
+	podsPath       = "/api/v1/pods"
+	podDetailPath  = "/api/v1/pods/{namespace}/{name}"
 )
 
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
@@ -24,6 +26,7 @@ func NewRouter(
 	clusterHandler *ClusterHandler,
 	namespaceHandler *NamespaceHandler,
 	nodeHandler *NodeHandler,
+	podHandler *PodHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
@@ -39,6 +42,10 @@ func NewRouter(
 	}
 	if nodeHandler != nil {
 		mux.HandleFunc("GET "+nodesPath, nodeHandler.ListNodes)
+	}
+	if podHandler != nil {
+		mux.HandleFunc("GET "+podsPath, podHandler.ListPods)
+		mux.HandleFunc("GET "+podDetailPath, podHandler.GetPod)
 	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {

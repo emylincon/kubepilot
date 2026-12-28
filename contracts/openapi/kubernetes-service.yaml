@@ -17,6 +17,8 @@ tags:
     description: Kubernetes namespace discovery.
   - name: nodes
     description: Kubernetes node discovery and health assessment.
+  - name: pods
+    description: Kubernetes pod discovery, details, and unhealthy pod classification.
 paths:
   /health:
     get:
@@ -239,6 +241,106 @@ paths:
                   code: service_unavailable
                   message: Service is not ready to accept traffic.
                   request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+  /pods:
+    get:
+      tags: [pods]
+      operationId: listPods
+      summary: List Kubernetes pods
+      description: >-
+        Returns a paginated list of normalised Kubernetes pods from the Pod informer cache,
+        including assessed health, classified failure status, containers, restart counts,
+        termination state, and resource requests/limits, sorted by `(namespace, name)`. Requests
+        do not call the Kubernetes API. After the initial cache sync, this endpoint keeps returning
+        the last known pods with a 200 status while the Kubernetes API is unreachable, so results
+        can be stale. Use `/ready` to detect an outage.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespaceQuery'
+        - $ref: '#/components/parameters/LabelSelectorQuery'
+        - $ref: '#/components/parameters/StatusQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: Paginated list of normalised pods, as last observed by the informer cache.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PodListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: >-
+            The Kubernetes resource caches have not completed their initial sync. This includes
+            startup while the Kubernetes API is unreachable or denies access to a cached resource.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: service_unavailable
+                  message: Service is not ready to accept traffic.
+                  request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+  /pods/{namespace}/{name}:
+    get:
+      tags: [pods]
+      operationId: getPod
+      summary: Get details for a single Kubernetes pod
+      description: >-
+        Returns the normalised representation of a single Kubernetes pod from the Pod informer
+        cache, including assessed health, classified failure status, containers, restart counts,
+        termination state, and resource requests/limits.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespacePath'
+        - $ref: '#/components/parameters/PodNamePath'
+      responses:
+        '200':
+          description: Normalised pod details, as last observed by the informer cache.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pod'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/PodNotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: >-
+            The Kubernetes resource caches have not completed their initial sync. This includes
+            startup while the Kubernetes API is unreachable or denies access to a cached resource.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: service_unavailable
+                  message: Service is not ready to accept traffic.
+                  request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
 components:
   parameters:
     RequestID:
@@ -291,6 +393,38 @@ components:
       schema:
         type: string
         example: eyJ2IjoxLCJvZmZzZXQiOjUwfQ
+    StatusQuery:
+      name: status
+      in: query
+      required: false
+      description: >-
+        Case-insensitive filter matched against a pod's `health` (e.g. `unhealthy`), `phase`
+        (e.g. `Pending`), or classified `status` (e.g. `CrashLoopBackOff`, `OOMKilled`). Blank
+        or repeated values return 400 (`invalid_status`).
+      schema:
+        type: string
+        minLength: 1
+        pattern: '\S'
+        example: CrashLoopBackOff
+    NamespacePath:
+      name: namespace
+      in: path
+      required: true
+      description: Kubernetes namespace (DNS-1123 label).
+      schema:
+        type: string
+        pattern: '^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$'
+        example: payments
+    PodNamePath:
+      name: name
+      in: path
+      required: true
+      description: Kubernetes pod name (DNS-1123 subdomain).
+      schema:
+        type: string
+        maxLength: 253
+        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+        example: payments-api-7f9b8c6d5-abcde
   headers:
     RequestID:
       description: Correlation identifier used for this request.
@@ -299,8 +433,9 @@ components:
   responses:
     BadRequest:
       description: >-
-        One or more query parameters are invalid. Stable error codes: `invalid_query`,
-        `invalid_namespace`, `invalid_label_selector`, `invalid_limit`, and `invalid_cursor`.
+        One or more query or path parameters are invalid. Stable error codes: `invalid_query`,
+        `invalid_namespace`, `invalid_pod_name`, `invalid_label_selector`, `invalid_status`,
+        `invalid_limit`, and `invalid_cursor`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestID'
@@ -312,6 +447,20 @@ components:
             error:
               code: invalid_limit
               message: Query parameter 'limit' must be an integer between 1 and 500.
+              request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
+    PodNotFound:
+      description: The requested pod was not found in the informer cache.
+      headers:
+        X-Request-ID:
+          $ref: '#/components/headers/RequestID'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: pod_not_found
+              message: Pod payments/payments-api was not found.
               request_id: 0b6f6c1e-6f0e-4e0a-9f43-0d8f3c6d2a11
     MethodNotAllowed:
       description: The path exists but does not support the request method.
@@ -640,6 +789,149 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/Node'
+    ResourceQuantities:
+      type: object
+      required: [cpu, memory]
+      properties:
+        cpu:
+          type: string
+          example: 250m
+        memory:
+          type: string
+          example: 256Mi
+    ContainerResources:
+      type: object
+      required: [requests, limits]
+      properties:
+        requests:
+          $ref: '#/components/schemas/ResourceQuantities'
+        limits:
+          $ref: '#/components/schemas/ResourceQuantities'
+    ContainerTermination:
+      type: object
+      required: [exit_code]
+      properties:
+        exit_code:
+          type: integer
+          format: int32
+          example: 137
+        reason:
+          type: string
+          example: OOMKilled
+        message:
+          type: string
+          example: Container exceeded memory limit
+        finished_at:
+          type: string
+          format: date-time
+          description: Termination timestamp in UTC RFC 3339 format. Omitted if unavailable.
+          example: '2026-01-02T03:04:05Z'
+    PodContainer:
+      type: object
+      required: [name, image, ready, restart_count, state, resources]
+      properties:
+        name:
+          type: string
+          example: payments-api
+        image:
+          type: string
+          example: ghcr.io/kubepilot/payments-api:1.2.3
+        ready:
+          type: boolean
+          example: false
+        restart_count:
+          type: integer
+          format: int32
+          example: 5
+        state:
+          type: string
+          enum: [running, waiting, terminated, unknown]
+          example: waiting
+        state_reason:
+          type: string
+          example: CrashLoopBackOff
+        state_message:
+          type: string
+          example: back-off 5m0s restarting failed container
+        termination:
+          $ref: '#/components/schemas/ContainerTermination'
+        resources:
+          $ref: '#/components/schemas/ContainerResources'
+    Pod:
+      type: object
+      required:
+        - cluster_id
+        - name
+        - namespace
+        - phase
+        - status
+        - health
+        - node_name
+        - restart_count
+        - containers
+        - init_containers
+        - labels
+        - created_at
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        name:
+          type: string
+          example: payments-api-7f9b8c6d5-abcde
+        namespace:
+          type: string
+          example: payments
+        phase:
+          type: string
+          enum: [Pending, Running, Succeeded, Failed, Unknown]
+          example: Running
+        status:
+          type: string
+          description: >-
+            Classified pod status, such as `Running`, `Pending`, `Failed`, `Succeeded`,
+            `CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`, or `Unknown`.
+          example: CrashLoopBackOff
+        health:
+          type: string
+          enum: [healthy, degraded, unhealthy, unknown]
+          example: unhealthy
+        node_name:
+          type: string
+          example: kubepilot-worker
+        restart_count:
+          type: integer
+          format: int32
+          example: 5
+        containers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PodContainer'
+        init_containers:
+          type: array
+          items:
+            $ref: '#/components/schemas/PodContainer'
+        labels:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            app: payments-api
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Creation timestamp in UTC RFC 3339 format, or null if unavailable.
+          example: '2026-01-02T03:04:05Z'
+    PodListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedListResponse'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Pod'
     PaginatedListResponse:
       description: >-
         Reusable paginated collection envelope shared by resource list endpoints. Endpoint-specific
