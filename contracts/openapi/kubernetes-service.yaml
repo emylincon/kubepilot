@@ -718,8 +718,8 @@ components:
     BadRequest:
       description: >-
         One or more query or path parameters are invalid. Stable error codes: `invalid_query`,
-        `invalid_namespace`, `invalid_pod_name`, `invalid_label_selector`, `invalid_status`,
-        `invalid_limit`, and `invalid_cursor`.
+        `invalid_namespace`, `invalid_pod_name`, `invalid_deployment_name`, `invalid_service_name`,
+        `invalid_label_selector`, `invalid_status`, `invalid_limit`, and `invalid_cursor`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestID'

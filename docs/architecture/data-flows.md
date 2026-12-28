@@ -198,8 +198,8 @@ yet. See [Pods](../development/kubernetes-service.md#pods) for the classificatio
 
 These endpoints use two sources. Deployment lists, deployment details, and workload health read only
 the informer caches. Services and Endpoints are read from the Kubernetes API on every request.
-Rollout history uses both: it finds the deployment in the cache, then lists ReplicaSets from the
-Kubernetes API.
+Rollout history uses both: it finds the deployment in the cache, then lists up to 500 ReplicaSets
+matching the deployment's label selector from the Kubernetes API.
 
 ```mermaid
 sequenceDiagram
@@ -227,7 +227,7 @@ sequenceDiagram
   Res->>Cache: Get Deployment
   alt Deployment is in the cache
     Cache-->>Res: Deployment
-    Res->>K8s: List ReplicaSets in the namespace (bounded by timeout)
+    Res->>K8s: List ReplicaSets matching the selector (max 500, bounded by timeout)
     K8s-->>Res: ReplicaSets
     Res->>Res: Keep owned ReplicaSets, sort by revision descending
     Res-->>API: Rollout history

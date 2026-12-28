@@ -269,9 +269,10 @@ during an outage.
   `health` only. An unrecognised value returns an empty list; a blank or repeated value returns 400
   `invalid_status`.
 - `/api/v1/deployments/{namespace}/{name}` returns one deployment in the same format as a list item.
-- `/api/v1/deployments/{namespace}/{name}/history` finds the deployment in the cache, then lists the
-  namespace's ReplicaSets from the Kubernetes API and keeps those the deployment owns. The API call
-  is bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS` and can return a
+- `/api/v1/deployments/{namespace}/{name}/history` finds the deployment in the cache, then lists
+  ReplicaSets matching the deployment's label selector from the Kubernetes API and keeps those the
+  deployment owns. The API call is limited to 500 ReplicaSets, bounded by
+  `KUBERNETES_REQUEST_TIMEOUT_SECONDS`, and can return a
   [Kubernetes API error](#kubernetes-api-errors).
 
 The detail and history endpoints return 404 `deployment_not_found` if the deployment is not in the
@@ -296,7 +297,8 @@ Rollout history is sorted by revision, newest first, and is not paginated. Revis
 from the `deployment.kubernetes.io/revision` annotation; a missing or invalid value is reported as
 `0`. `is_current` marks the revision that matches the deployment's own annotation. Kubernetes
 deletes old ReplicaSets beyond the deployment's `revisionHistoryLimit`, so the history can be
-incomplete.
+incomplete. If more than 500 ReplicaSets match the selector, the rest are omitted without any
+indication in the response, and the omitted ones are not necessarily the oldest.
 
 ### Services and endpoints
 
