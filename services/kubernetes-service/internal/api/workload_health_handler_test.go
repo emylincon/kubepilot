@@ -33,7 +33,7 @@ func (s *stubWorkloadHealthService) GetWorkloadHealth(
 func serveWorkloadHealth(service *stubWorkloadHealthService, method, target string) *httptest.ResponseRecorder {
 	handler := api.NewWorkloadHealthHandler(discardLogger(), service)
 	router := api.NewRouter(
-		discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, nil, nil, nil, handler,
+		discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, nil, nil, nil, handler, nil,
 	)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(method, target, nil))

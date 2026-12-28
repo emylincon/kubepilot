@@ -85,7 +85,7 @@ func (s *stubPodService) GetPod(_ context.Context, namespace, name string) (mode
 
 func servePods(service *stubPodService, method, target string) *httptest.ResponseRecorder {
 	handler := api.NewPodHandler(discardLogger(), service)
-	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, handler, nil, nil, nil)
+	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, handler, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
 	return rec

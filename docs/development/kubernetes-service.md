@@ -3,8 +3,8 @@
 The Go service in `services/kubernetes-service/` owns all Kubernetes, Prometheus and Loki access
 (see [ADR 0001](../decisions/0001-service-boundaries.md)). It currently connects to one Kubernetes
 cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness,
-cluster metadata, namespaces, nodes, pods, deployments, services and a workload health summary. No
-endpoint returns the cached Events yet. Prometheus and Loki access is planned.
+cluster metadata, namespaces, nodes, pods, container logs, deployments, services and a workload
+health summary. No endpoint returns the cached Events yet. Prometheus and Loki access is planned.
 
 ## Prerequisites
 
@@ -62,6 +62,12 @@ curl -i http://localhost:8080/api/v1/services/kube-system/kube-dns/endpoints
 curl -i http://localhost:8080/api/v1/workloads/health
 ```
 
+To read container logs, replace `<pod-name>` with a name from the pod list:
+
+```bash
+curl -i "http://localhost:8080/api/v1/pods/kube-system/<pod-name>/logs?tail_lines=50"
+```
+
 `make dev` runs the service in Docker Compose instead, with a kubeconfig that `make cluster-create`
 exports for the container. See [Kubernetes access](local-stack.md#kubernetes-access).
 
@@ -89,8 +95,9 @@ exports for the container. See [Kubernetes access](local-stack.md#kubernetes-acc
 Invalid configuration stops the service at startup. A variable that is set but blank is an error;
 unset it to use the default.
 
-Keep `KUBERNETES_REQUEST_TIMEOUT_SECONDS` below `HTTP_WRITE_TIMEOUT_SECONDS`. Otherwise, the server
-can close the connection before it returns a timeout error. The service does not check this.
+`KUBERNETES_REQUEST_TIMEOUT_SECONDS` must be less than `HTTP_WRITE_TIMEOUT_SECONDS`, so that the
+server can return a timeout error before it closes the connection. The service checks this at
+startup.
 
 `.env.example` also defines `PROMETHEUS_URL` and `LOKI_URL` for planned features. The service does
 not read them yet.
@@ -109,15 +116,16 @@ The credentials need these cluster-wide, read-only permissions:
 | ----------- | ------------------------- | --------------- |
 | Core (`""`) | `pods`, `nodes`, `events` | `list`, `watch` |
 | Core (`""`) | `namespaces`, `services`  | `list`          |
-| Core (`""`) | `endpoints`               | `get`           |
+| Core (`""`) | `endpoints`, `pods/log`   | `get`           |
 | `apps`      | `deployments`             | `list`, `watch` |
 | `apps`      | `replicasets`             | `list`          |
 
 If access to Pods, Nodes, Events or Deployments is denied, that cache cannot sync and the service
-stays not ready. Namespaces, Services, Endpoints and ReplicaSets are not cached, so denied access to
-them does not affect readiness; the endpoints that read them return 403 instead. Metadata and
-readiness checks also call `/version`, which default Kubernetes RBAC lets every client read. The
-repository does not include RBAC manifests yet.
+stays not ready. Namespaces, Services, Endpoints, ReplicaSets and container logs are not cached, so
+denied access to them does not affect readiness; the endpoints that read them return 403 instead.
+`pods/log` is a separate permission: access to `pods` does not include it. Metadata and readiness
+checks also call `/version`, which default Kubernetes RBAC lets every client read. The repository
+does not include RBAC manifests yet.
 
 ## Informer caches
 
@@ -125,8 +133,9 @@ repository does not include RBAC manifests yet.
 all namespaces. Each informer loads the existing objects, then watches for changes. Go code reads
 the caches through the `Manager` listers: `Pods()`, `Deployments()`, `Nodes()` and `Events()`. Treat
 the returned objects as read-only, because they are shared with the cache. `internal/resources/`
-reads the Node cache for [nodes](#namespaces-and-nodes), the Pod cache for [pods](#pods), the
-Deployment cache for [deployments](#deployments), and both the Pod and Deployment caches for
+reads the Node cache for [nodes](#namespaces-and-nodes), the Pod cache for [pods](#pods) and to
+check the target of [container log](#container-logs) requests, the Deployment cache for
+[deployments](#deployments), and both the Pod and Deployment caches for
 [workload health](#workload-health). The Event cache has no readers yet.
 
 - **Startup:** informers start after the HTTP listener binds and sync in the background. The service
@@ -165,6 +174,8 @@ requests from the [API contract viewer](local-stack.md#api-contract-viewer).
   [Namespaces and nodes](#namespaces-and-nodes).
 - `/api/v1/pods` returns a paginated list of pods, and `/api/v1/pods/{namespace}/{name}` returns one
   pod. See [Pods](#pods).
+- `/api/v1/pods/{namespace}/{name}/logs` returns a bounded log excerpt for one container. See
+  [Container logs](#container-logs).
 - `/api/v1/deployments` returns a paginated list of deployments,
   `/api/v1/deployments/{namespace}/{name}` returns one deployment, and adding `/history` returns its
   rollout history. See [Deployments](#deployments).
@@ -210,9 +221,10 @@ cases apart. `roles` comes from `node-role.kubernetes.io/<role>` labels and the 
 ### Pods
 
 `internal/resources/pod_service.go` reads the Pod [informer cache](#informer-caches), converts pods
-to API models and classifies their health. Neither endpoint calls the Kubernetes API. As with nodes,
-both return 503 `service_unavailable` until all four caches have synced, then keep returning the
-last known pods during a Kubernetes API outage.
+to API models and classifies their health. The list and detail endpoints do not call the Kubernetes
+API; [container logs](#container-logs) do. As with nodes, both return 503 `service_unavailable`
+until all four caches have synced, then keep returning the last known pods during a Kubernetes API
+outage.
 
 - `/api/v1/pods` sorts by namespace, then name. It accepts every
   [collection parameter](#collection-queries), plus `status`.
@@ -256,6 +268,50 @@ Keep these cases in mind when you read the results:
 
 `restart_count` on a pod is the total for its containers and init containers. `node_name` is empty
 until the pod is scheduled, and an unset CPU or memory request or limit is an empty string.
+
+### Container logs
+
+`/api/v1/pods/{namespace}/{name}/logs` returns a log excerpt for one container as JSON. It does not
+stream or follow logs. `internal/resources/pod_logs_service.go` checks the pod and container against
+the Pod [informer cache](#informer-caches), then reads the logs from the Kubernetes API on every
+request.
+
+| Parameter       | Default                          | Accepted values                                              | Error code (status 400) |
+| --------------- | -------------------------------- | ------------------------------------------------------------ | ----------------------- |
+| `container`     | The pod's only regular container | Name of a regular, init or ephemeral container               | `invalid_container`     |
+| `previous`      | `false`                          | `true` or `false`; `true` reads the last terminated instance | `invalid_previous`      |
+| `tail_lines`    | `200`                            | Integer from 1 to 1000                                       | `invalid_tail_lines`    |
+| `since_seconds` | No time limit                    | Integer from 1 to 31536000 (one year)                        | `invalid_since_seconds` |
+
+Unlike [collection parameters](#collection-queries), an empty value is an error, as is a repeated
+parameter. If a pod has more than one regular container, `container` is required. Init and ephemeral
+containers do not count towards that total, so name them explicitly to read their logs.
+
+Each request is bounded by `tail_lines`, a 256 KiB (262,144-byte) limit on returned log content (up
+to 4 MiB scanned from the Kubernetes log stream), and `KUBERNETES_REQUEST_TIMEOUT_SECONDS`. If the
+scanned output exceeds 256 KiB, `truncated` is `true` and `logs` retains the **newest** (trailing)
+256 KiB, trimmed to a valid UTF-8 boundary so the most recent crash output is preserved. `truncated`
+does not report older lines excluded by `tail_lines` or `since_seconds`.
+
+Besides invalid parameters and path segments, the endpoint returns these errors:
+
+| Status | Code                        | Cause                                                                      |
+| ------ | --------------------------- | -------------------------------------------------------------------------- |
+| 400    | `container_required`        | The pod has several regular containers and `container` is missing          |
+| 404    | `pod_not_found`             | The pod is not in the cache                                                |
+| 404    | `container_not_found`       | The pod has no container with that name                                    |
+| 404    | `previous_logs_unavailable` | `previous=true`, and Kubernetes rejected the request or returned not found |
+| 503    | `service_unavailable`       | The four caches have not all synced                                        |
+
+Other failures return a [Kubernetes API error](#kubernetes-api-errors). For example, reading the
+current logs of a container that is still waiting to start usually returns 502 `kubernetes_error`,
+because Kubernetes rejects the request.
+
+To investigate a container in `CrashLoopBackOff`, use `previous=true` to read the instance that
+crashed.
+
+Log content is returned without redaction and can contain sensitive data. The service never writes
+it to its own logs.
 
 ### Deployments
 
@@ -393,10 +449,10 @@ To add a list endpoint:
 
 ### Kubernetes API errors
 
-The cluster, namespace, service, service endpoints and deployment history endpoints return the
-shared error format with one of these codes when a Kubernetes API call fails. `/api/v1/ready` always
-uses `service_unavailable` instead, and the endpoints that read the informer caches use it while the
-caches are unsynced.
+The cluster, namespace, container log, service, service endpoints and deployment history endpoints
+return the shared error format with one of these codes when a Kubernetes API call fails.
+`/api/v1/ready` always uses `service_unavailable` instead, and the endpoints that read the informer
+caches use it while the caches are unsynced.
 
 | Status | Code                      | Cause                                            |
 | ------ | ------------------------- | ------------------------------------------------ |

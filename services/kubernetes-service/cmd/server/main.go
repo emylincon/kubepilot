@@ -89,6 +89,14 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 		watcherManager.Pods(), watcherManager.Deployments(), watcherManager, cfg.ClusterID,
 	)
 	workloadHealthHandler := api.NewWorkloadHealthHandler(logger, workloadHealthService)
+	podLogsService := resources.NewPodLogsService(
+		watcherManager.Pods(),
+		podLogClientAdapter{clientset: k8sClient.Clientset()},
+		watcherManager,
+		cfg.ClusterID,
+		cfg.KubernetesRequestTimeout(),
+	)
+	podLogsHandler := api.NewPodLogsHandler(logger, podLogsService)
 	server := &http.Server{
 		Handler: api.NewRouter(
 			logger,
@@ -101,6 +109,7 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 			deploymentHandler,
 			serviceHandler,
 			workloadHealthHandler,
+			podLogsHandler,
 		),
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
 		ReadTimeout:       cfg.ReadTimeout(),
@@ -162,4 +171,16 @@ func (a endpointsClientAdapter) Get(
 	opts metav1.GetOptions,
 ) (*corev1.Endpoints, error) { //nolint:staticcheck // core/v1 Endpoints backs GET /api/v1/services/{namespace}/{name}/endpoints in Phase 1.
 	return a.clientset.CoreV1().Endpoints(namespace).Get(ctx, name, opts)
+}
+
+type podLogClientAdapter struct {
+	clientset clientgo.Interface
+}
+
+func (a podLogClientAdapter) GetLogs(
+	ctx context.Context,
+	namespace, name string,
+	opts *corev1.PodLogOptions,
+) (io.ReadCloser, error) {
+	return a.clientset.CoreV1().Pods(namespace).GetLogs(name, opts).Stream(ctx)
 }
