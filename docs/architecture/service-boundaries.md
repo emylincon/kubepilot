@@ -57,7 +57,7 @@ flowchart TB
 
   ui -->|"HTTP (static SPA today)"| proxy
   ui -.->|"API calls and SSE"| proxy
-  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes, pods, container logs, deployments,<br/>services, workload health today)"| k8s
+  proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes, pods, container logs, deployments,<br/>services, workload health, events today)"| k8s
   proxy -->|"REST (health and readiness today)"| ai
 
   ai -.->|"Narrow typed tools (REST)"| k8s
@@ -98,6 +98,11 @@ of any pod that the service's credentials can access.
 Deployment responses include condition messages as Kubernetes reports them, so treat those as
 untrusted too. Deployment and rollout history responses include container images but not the rest of
 the pod template. Service and endpoint responses expose internal IP addresses and node names.
+
+Event responses include `reason`, `message`, and source fields as Kubernetes reports them, without
+redaction. Any client that can create events in the cluster controls that text, and messages can
+quote workload output such as failed probe responses. Treat events as untrusted and potentially
+sensitive, and redact them before sending them to an external LLM.
 
 In Docker Compose, only the `kubernetes-service` container mounts the kubeconfig, read-only. That
 file holds Kind's administrator credentials for the local cluster, so least-privilege RBAC is not

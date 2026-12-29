@@ -1,7 +1,8 @@
 # Data Flows
 
 This document describes the implemented cluster metadata, readiness, informer cache, resource
-discovery, container log, and workload health flows, then KubePilot's three planned core data flows.
+discovery, container log, workload health, and event flows, then KubePilot's planned core data
+flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
@@ -320,17 +321,60 @@ call them yet. See [Deployments](../development/kubernetes-service.md#deployment
 [Workload health](../development/kubernetes-service.md#workload-health) for the rules and error
 codes.
 
+### Event retrieval
+
+The event list endpoint reads the Event informer cache without a Kubernetes API call. The namespace
+and label selector narrow the cache read; the service applies the other filters after it normalises
+each event.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Client as API client
+  participant API as EventHandler (internal/api)
+  participant Res as EventService (internal/resources)
+  participant Cache as Event cache (internal/watchers)
+
+  Client->>API: GET /api/v1/events
+  API->>API: Validate collection parameters, involved_kind, involved_name, and type
+  alt Invalid parameter
+    API-->>Client: 400 ErrorResponse
+  else Valid query
+    API->>Res: ListEvents(query, filter)
+    Res->>Cache: HasSynced()
+    alt Any of the four caches not synced
+      Cache-->>Res: false
+      Res-->>API: ErrCacheNotSynced
+      API-->>Client: 503 service_unavailable
+    else All caches synced
+      Cache-->>Res: true
+      Res->>Cache: List events by namespace and label selector
+      Cache-->>Res: Matching events
+      Res->>Res: Normalise timestamps, count, and source
+      Res->>Res: Filter by involved object and type
+      Res->>Res: Sort most recent first, then by namespace and name, and paginate
+      Res-->>API: Page of events
+      API-->>Client: 200 items, limit, next_cursor, cluster_id
+    end
+  end
+```
+
+Through the reverse proxy, the path uses the `/api/v1/` fallback. The frontend and AI service do not
+call it yet. See [Events](../development/kubernetes-service.md#events) for the filters and
+normalisation rules.
+
 ## 2. Resource queries (Planned — Phases 1, 2, and 4)
 
-This section covers the remaining resource endpoints and the frontend's use of them. The namespace,
-node, pod, container log, deployment, service, and workload health endpoints in
-[section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already implemented.
+This section covers the frontend's use of the resource endpoints, and the Prometheus and Loki
+queries. The namespace, node, pod, container log, deployment, service, workload health, and event
+endpoints in [section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already
+implemented, but the frontend does not call them yet.
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
 
-- Event listings will read the [implemented informer cache](#informer-cache-lifecycle) instead of
-  polling the Kubernetes API, as the node, pod, and deployment listings already do.
+- The frontend will list events through the [implemented event endpoint](#event-retrieval), which
+  reads the informer cache instead of polling the Kubernetes API.
 - Listings share one filtering and pagination contract
   ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)), which the implemented list
   endpoints already use. See
@@ -351,8 +395,9 @@ sequenceDiagram
   participant Obs as Prometheus / Loki [Planned]
 
   Note over UI,Obs: Planned flow (Phases 1–2 for K8s resources, Phase 4 for Prometheus/Loki)
+  Note over Go,K8s: The event and container log endpoints are already implemented
 
-  UI->>Proxy: GET /api/v1/events?namespace=...&label_selector=...&limit=...&cursor=...
+  UI->>Proxy: GET /api/v1/events?namespace=...&involved_name=...&type=...&limit=...&cursor=...
   Proxy->>Go: Forward /api/v1/events (HTTP/1.1, X-Request-ID)
   Go->>Go: Parse and validate query parameters
   alt Invalid parameter
@@ -360,7 +405,7 @@ sequenceDiagram
   else Valid query
     Go->>Cache: List Events by namespace and label selector
     Cache-->>Go: Matching Events (synced via informers)
-    Go->>Go: Normalise to API models, sort, and paginate
+    Go->>Go: Normalise to API models, filter, sort, and paginate
     Go-->>UI: 200 OK: items, limit, next_cursor, cluster_id (via Proxy)
   end
 

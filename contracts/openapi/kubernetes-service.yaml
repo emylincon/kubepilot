@@ -25,6 +25,8 @@ tags:
     description: Kubernetes service discovery and endpoint inspection.
   - name: workloads
     description: Aggregate workload health summaries across informer caches.
+  - name: events
+    description: Kubernetes event retrieval from the informer cache.
 paths:
   /health:
     get:
@@ -706,8 +708,83 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/CacheNotSynced'
+  /events:
+    get:
+      tags: [events]
+      operationId: listEvents
+      summary: List normalised Kubernetes events from the informer cache
+      description: >-
+        Returns Kubernetes events from the Event informer cache, ordered most-recent-first with
+        deterministic `(namespace, name)` tie-breakers. Supports filtering by `namespace`,
+        `label_selector` (matched against the event's own labels), `involved_kind`,
+        `involved_name`, and `type` (`Normal` or `Warning`), plus cursor pagination. Results may be
+        stale during a Kubernetes API outage; check `/ready` for live API connectivity.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/RequestID'
+        - $ref: '#/components/parameters/NamespaceQuery'
+        - $ref: '#/components/parameters/LabelSelectorQuery'
+        - $ref: '#/components/parameters/InvolvedKindQuery'
+        - $ref: '#/components/parameters/InvolvedNameQuery'
+        - $ref: '#/components/parameters/EventTypeQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+      responses:
+        '200':
+          description: Paginated list of normalised Kubernetes events.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/RequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/CacheNotSynced'
 components:
   parameters:
+    InvolvedKindQuery:
+      name: involved_kind
+      in: query
+      required: false
+      description: >-
+        Case-insensitive match against `involved_object.kind` (for example `Pod` or `Deployment`).
+        Blank or repeated values return 400 (`invalid_involved_kind`).
+      schema:
+        type: string
+        minLength: 1
+        pattern: '\S'
+        example: Pod
+    InvolvedNameQuery:
+      name: involved_name
+      in: query
+      required: false
+      description: >-
+        Exact match against `involved_object.name`. Blank or repeated values return 400
+        (`invalid_involved_name`).
+      schema:
+        type: string
+        minLength: 1
+        pattern: '\S'
+        example: payments-api-7f8d9c6b4-x2k9p
+    EventTypeQuery:
+      name: type
+      in: query
+      required: false
+      description: >-
+        Case-insensitive filter for Kubernetes event type. Canonical values are `Normal` and
+        `Warning`; other casings are accepted by the server. Blank, repeated, or unrecognised
+        values return 400 (`invalid_event_type`).
+      schema:
+        type: string
+        pattern: '^\s*([Nn][Oo][Rr][Mm][Aa][Ll]|[Ww][Aa][Rr][Nn][Ii][Nn][Gg])\s*$'
+        example: Warning
     DeploymentStatusQuery:
       name: status
       in: query
@@ -834,8 +911,9 @@ components:
         One or more query or path parameters are invalid. Stable error codes: `invalid_query`,
         `invalid_namespace`, `invalid_pod_name`, `invalid_deployment_name`, `invalid_service_name`,
         `invalid_label_selector`, `invalid_status`, `invalid_limit`, `invalid_cursor`,
-        `invalid_container`, `invalid_previous`, `invalid_tail_lines`, `invalid_since_seconds`, and
-        `container_required`.
+        `invalid_container`, `invalid_previous`, `invalid_tail_lines`, `invalid_since_seconds`,
+        `container_required`, `invalid_involved_kind`, `invalid_involved_name`, and
+        `invalid_event_type`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/RequestID'
@@ -1796,6 +1874,102 @@ components:
           $ref: '#/components/schemas/PodHealthCounts'
         deployments:
           $ref: '#/components/schemas/DeploymentHealthCounts'
+    EventInvolvedObject:
+      type: object
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          example: Pod
+        name:
+          type: string
+          example: payments-api-7f8d9c6b4-x2k9p
+        namespace:
+          type: string
+          example: payments
+        uid:
+          type: string
+          example: 8a1f2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d
+        api_version:
+          type: string
+          example: v1
+        field_path:
+          type: string
+          example: spec.containers{payments-api}
+    EventSource:
+      type: object
+      properties:
+        component:
+          type: string
+          example: kubelet
+        host:
+          type: string
+          example: kind-worker
+    Event:
+      type: object
+      required:
+        - cluster_id
+        - name
+        - namespace
+        - type
+        - reason
+        - message
+        - count
+        - involved_object
+        - source
+      properties:
+        cluster_id:
+          type: string
+          example: local
+        name:
+          type: string
+          example: payments-api-7f8d9c6b4-x2k9p.17f2a1b3c4d5e6f7
+        namespace:
+          type: string
+          example: payments
+        type:
+          type: string
+          example: Warning
+        reason:
+          type: string
+          example: BackOff
+        message:
+          type: string
+          example: Back-off restarting failed container payments-api in pod payments-api-7f8d9c6b4-x2k9p_payments
+        count:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Occurrence count from `count`, falling back to `series.count`, or `1` when unset.
+          example: 5
+        first_timestamp:
+          type: string
+          format: date-time
+          description: >-
+            First observed timestamp in UTC RFC 3339 format (`firstTimestamp`, falling back to
+            `eventTime`, then `creationTimestamp`). Omitted when no timestamp is set.
+          example: '2026-12-29T10:00:00Z'
+        last_timestamp:
+          type: string
+          format: date-time
+          description: >-
+            Most recent observed timestamp in UTC RFC 3339 format (`lastTimestamp`, falling back to
+            `series.lastObservedTime`, `eventTime`, then `creationTimestamp`). Omitted when no
+            timestamp is set.
+          example: '2026-12-29T10:05:00Z'
+        involved_object:
+          $ref: '#/components/schemas/EventInvolvedObject'
+        source:
+          $ref: '#/components/schemas/EventSource'
+    EventListResponse:
+      allOf:
+        - $ref: '#/components/schemas/PaginatedListResponse'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Event'
     PaginatedListResponse:
       description: >-
         Reusable paginated collection envelope shared by resource list endpoints. Endpoint-specific

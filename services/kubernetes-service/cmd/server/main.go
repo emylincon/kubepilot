@@ -139,6 +139,8 @@ func buildHandlers(
 		cfg.KubernetesRequestTimeout(),
 	)
 	podLogsHandler := api.NewPodLogsHandler(logger, podLogsService)
+	eventService := resources.NewEventService(watcherManager.Events(), watcherManager, cfg.ClusterID)
+	eventHandler := api.NewEventHandler(logger, eventService)
 
 	return api.Handlers{
 		Cluster:        clusterHandler,
@@ -149,6 +151,7 @@ func buildHandlers(
 		Service:        serviceHandler,
 		WorkloadHealth: workloadHealthHandler,
 		PodLogs:        podLogsHandler,
+		Event:          eventHandler,
 	}
 }
 
