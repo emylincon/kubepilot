@@ -25,53 +25,61 @@ const (
 	workloadHealthPath    = "/api/v1/workloads/health"
 )
 
+// Handlers groups the optional resource HTTP handlers registered by NewRouter.
+// A nil field leaves its routes unregistered.
+type Handlers struct {
+	Cluster        *ClusterHandler
+	Namespace      *NamespaceHandler
+	Node           *NodeHandler
+	Pod            *PodHandler
+	Deployment     *DeploymentHandler
+	Service        *ServiceHandler
+	WorkloadHealth *WorkloadHealthHandler
+	PodLogs        *PodLogsHandler
+}
+
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
+// Health and readiness routes are always registered; resource routes are
+// registered only for the non-nil fields of handlers.
 func NewRouter(
 	logger *slog.Logger,
 	clusterID string,
 	readiness ReadinessChecker,
-	clusterHandler *ClusterHandler,
-	namespaceHandler *NamespaceHandler,
-	nodeHandler *NodeHandler,
-	podHandler *PodHandler,
-	deploymentHandler *DeploymentHandler,
-	serviceHandler *ServiceHandler,
-	workloadHealthHandler *WorkloadHealthHandler,
-	podLogsHandler *PodLogsHandler,
+	handlers Handlers,
 ) http.Handler {
 	mux := http.NewServeMux()
 	healthHandler := NewHealthHandler(logger, clusterID, readiness)
 
 	mux.HandleFunc("GET "+healthPath, healthHandler.Health)
 	mux.HandleFunc("GET "+readyPath, healthHandler.Ready)
-	if clusterHandler != nil {
-		mux.HandleFunc("GET "+clusterPath, clusterHandler.GetCluster)
-		mux.HandleFunc("GET "+clustersPath, clusterHandler.ListClusters)
+	if handlers.Cluster != nil {
+		mux.HandleFunc("GET "+clusterPath, handlers.Cluster.GetCluster)
+		mux.HandleFunc("GET "+clustersPath, handlers.Cluster.ListClusters)
 	}
-	if namespaceHandler != nil {
-		mux.HandleFunc("GET "+namespacesPath, namespaceHandler.ListNamespaces)
+	if handlers.Namespace != nil {
+		mux.HandleFunc("GET "+namespacesPath, handlers.Namespace.ListNamespaces)
 	}
-	if nodeHandler != nil {
-		mux.HandleFunc("GET "+nodesPath, nodeHandler.ListNodes)
+	if handlers.Node != nil {
+		mux.HandleFunc("GET "+nodesPath, handlers.Node.ListNodes)
 	}
-	if podHandler != nil {
-		mux.HandleFunc("GET "+podsPath, podHandler.ListPods)
-		mux.HandleFunc("GET "+podDetailPath, podHandler.GetPod)
+	if handlers.Pod != nil {
+		mux.HandleFunc("GET "+podsPath, handlers.Pod.ListPods)
+		mux.HandleFunc("GET "+podDetailPath, handlers.Pod.GetPod)
 	}
-	if deploymentHandler != nil {
-		mux.HandleFunc("GET "+deploymentsPath, deploymentHandler.ListDeployments)
-		mux.HandleFunc("GET "+deploymentDetailPath, deploymentHandler.GetDeployment)
-		mux.HandleFunc("GET "+deploymentHistoryPath, deploymentHandler.GetDeploymentHistory)
+	if handlers.Deployment != nil {
+		mux.HandleFunc("GET "+deploymentsPath, handlers.Deployment.ListDeployments)
+		mux.HandleFunc("GET "+deploymentDetailPath, handlers.Deployment.GetDeployment)
+		mux.HandleFunc("GET "+deploymentHistoryPath, handlers.Deployment.GetDeploymentHistory)
 	}
-	if serviceHandler != nil {
-		mux.HandleFunc("GET "+servicesPath, serviceHandler.ListServices)
-		mux.HandleFunc("GET "+serviceEndpointsPath, serviceHandler.GetServiceEndpoints)
+	if handlers.Service != nil {
+		mux.HandleFunc("GET "+servicesPath, handlers.Service.ListServices)
+		mux.HandleFunc("GET "+serviceEndpointsPath, handlers.Service.GetServiceEndpoints)
 	}
-	if workloadHealthHandler != nil {
-		mux.HandleFunc("GET "+workloadHealthPath, workloadHealthHandler.GetWorkloadHealth)
+	if handlers.WorkloadHealth != nil {
+		mux.HandleFunc("GET "+workloadHealthPath, handlers.WorkloadHealth.GetWorkloadHealth)
 	}
-	if podLogsHandler != nil {
-		mux.HandleFunc("GET "+podLogsPath, podLogsHandler.GetPodLogs)
+	if handlers.PodLogs != nil {
+		mux.HandleFunc("GET "+podLogsPath, handlers.PodLogs.GetPodLogs)
 	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {

@@ -116,3 +116,76 @@ func TestRouterPreservesPathCleaningRedirect(t *testing.T) {
 		t.Errorf("expected redirect to /api/v1/health, got status %d and Location %q", rec.Code, got)
 	}
 }
+
+func TestRouterWithEmptyHandlersServesHealthAndReturnsNotFoundForResourceRoutes(t *testing.T) {
+	t.Parallel()
+
+	router := api.NewRouter(discardLogger(), "kind-local", api.NewAtomicReadiness(true), api.Handlers{})
+
+	for _, path := range []string{"/api/v1/health", "/api/v1/ready"} {
+		t.Run("health route "+path, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status 200, got %d", rec.Code)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("expected Content-Type application/json, got %q", got)
+			}
+		})
+	}
+
+	unregisteredRoutes := []string{
+		"/api/v1/cluster",
+		"/api/v1/clusters",
+		"/api/v1/namespaces",
+		"/api/v1/nodes",
+		"/api/v1/pods",
+		"/api/v1/pods/default/web",
+		"/api/v1/pods/default/web/logs",
+		"/api/v1/deployments",
+		"/api/v1/deployments/default/web",
+		"/api/v1/deployments/default/web/history",
+		"/api/v1/services",
+		"/api/v1/services/default/web/endpoints",
+		"/api/v1/workloads/health",
+	}
+
+	for _, path := range unregisteredRoutes {
+		t.Run("unregistered "+path, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set(middleware.RequestIDHeader, "req-empty-handlers")
+			rec := httptest.NewRecorder()
+
+			router.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("expected status 404, got %d", rec.Code)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("expected Content-Type application/json, got %q", got)
+			}
+
+			var resp models.ErrorResponse
+			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+				t.Fatalf("failed to decode error response: %v", err)
+			}
+			if resp.Error.Code != "not_found" {
+				t.Errorf("expected error code %q, got %q", "not_found", resp.Error.Code)
+			}
+			if resp.Error.Message == "" {
+				t.Error("expected an error message")
+			}
+			if resp.Error.RequestID != "req-empty-handlers" {
+				t.Errorf("expected request_id req-empty-handlers, got %q", resp.Error.RequestID)
+			}
+		})
+	}
+}

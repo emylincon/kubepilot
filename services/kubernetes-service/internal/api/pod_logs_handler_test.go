@@ -49,7 +49,7 @@ func servePodLogsWithLogger(
 ) *httptest.ResponseRecorder {
 	handler := api.NewPodLogsHandler(logger, service)
 	router := api.NewRouter(
-		logger, "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, nil, nil, nil, nil, handler,
+		logger, "kind-local", api.NewAtomicReadiness(true), api.Handlers{PodLogs: handler},
 	)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(method, target, nil))

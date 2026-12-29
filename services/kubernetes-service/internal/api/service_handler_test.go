@@ -49,7 +49,7 @@ func (s *stubServiceService) GetServiceEndpoints(
 func serveServices(service *stubServiceService, method, target string) *httptest.ResponseRecorder {
 	handler := api.NewServiceHandler(discardLogger(), service)
 	router := api.NewRouter(
-		discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, nil, nil, handler, nil, nil,
+		discardLogger(), "kind-local", api.NewAtomicReadiness(true), api.Handlers{Service: handler},
 	)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
