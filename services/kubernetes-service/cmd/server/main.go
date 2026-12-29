@@ -61,6 +61,48 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 	readiness := api.NewKubernetesReadiness(servingReadiness, k8sClient).
 		WithCacheSyncer(watcherManager).
 		WithLogger(logger)
+	server := &http.Server{
+		Handler: api.NewRouter(
+			logger,
+			cfg.ClusterID,
+			readiness,
+			buildHandlers(cfg, logger, k8sClient, watcherManager),
+		),
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
+		ReadTimeout:       cfg.ReadTimeout(),
+		WriteTimeout:      cfg.WriteTimeout(),
+		IdleTimeout:       cfg.IdleTimeout(),
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+	}
+
+	listener, err := net.Listen("tcp", cfg.Address())
+	if err != nil {
+		return fmt.Errorf("bind HTTP listener: %w", err)
+	}
+
+	watcherCtx, cancelWatchers := context.WithCancel(ctx)
+	watcherManager.Start(watcherCtx)
+	defer func() {
+		cancelWatchers()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.ShutdownTimeout())
+		defer cancelShutdown()
+		if err := watcherManager.Shutdown(shutdownCtx); err != nil {
+			logger.Warn("informer shutdown timed out", slog.String("error", err.Error()))
+		}
+	}()
+
+	return serve(ctx, logger, server, listener, servingReadiness, shutdownPolicy{
+		drainDelay: cfg.ShutdownDrainDelay(),
+		timeout:    cfg.ShutdownTimeout(),
+	})
+}
+
+func buildHandlers(
+	cfg config.Config,
+	logger *slog.Logger,
+	k8sClient *kubernetes.Client,
+	watcherManager *watchers.Manager,
+) api.Handlers {
 	clusterHandler := api.NewClusterHandler(logger, cfg.ClusterID, cfg.ClusterName, k8sClient)
 	namespaceService := resources.NewNamespaceService(
 		k8sClient.Clientset().CoreV1().Namespaces(), cfg.ClusterID, cfg.KubernetesRequestTimeout(),
@@ -97,47 +139,17 @@ func run(ctx context.Context, lookup config.LookupFunc, logOutput io.Writer) err
 		cfg.KubernetesRequestTimeout(),
 	)
 	podLogsHandler := api.NewPodLogsHandler(logger, podLogsService)
-	server := &http.Server{
-		Handler: api.NewRouter(
-			logger,
-			cfg.ClusterID,
-			readiness,
-			clusterHandler,
-			namespaceHandler,
-			nodeHandler,
-			podHandler,
-			deploymentHandler,
-			serviceHandler,
-			workloadHealthHandler,
-			podLogsHandler,
-		),
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout(),
-		ReadTimeout:       cfg.ReadTimeout(),
-		WriteTimeout:      cfg.WriteTimeout(),
-		IdleTimeout:       cfg.IdleTimeout(),
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+
+	return api.Handlers{
+		Cluster:        clusterHandler,
+		Namespace:      namespaceHandler,
+		Node:           nodeHandler,
+		Pod:            podHandler,
+		Deployment:     deploymentHandler,
+		Service:        serviceHandler,
+		WorkloadHealth: workloadHealthHandler,
+		PodLogs:        podLogsHandler,
 	}
-
-	listener, err := net.Listen("tcp", cfg.Address())
-	if err != nil {
-		return fmt.Errorf("bind HTTP listener: %w", err)
-	}
-
-	watcherCtx, cancelWatchers := context.WithCancel(ctx)
-	watcherManager.Start(watcherCtx)
-	defer func() {
-		cancelWatchers()
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), cfg.ShutdownTimeout())
-		defer cancelShutdown()
-		if err := watcherManager.Shutdown(shutdownCtx); err != nil {
-			logger.Warn("informer shutdown timed out", slog.String("error", err.Error()))
-		}
-	}()
-
-	return serve(ctx, logger, server, listener, servingReadiness, shutdownPolicy{
-		drainDelay: cfg.ShutdownDrainDelay(),
-		timeout:    cfg.ShutdownTimeout(),
-	})
 }
 
 func newLogger(output io.Writer, level slog.Level) *slog.Logger {

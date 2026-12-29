@@ -88,7 +88,7 @@ func (s *stubDeploymentService) GetDeploymentHistory(
 func serveDeployments(service *stubDeploymentService, method, target string) *httptest.ResponseRecorder {
 	handler := api.NewDeploymentHandler(discardLogger(), service)
 	router := api.NewRouter(
-		discardLogger(), "kind-local", api.NewAtomicReadiness(true), nil, nil, nil, nil, handler, nil, nil, nil,
+		discardLogger(), "kind-local", api.NewAtomicReadiness(true), api.Handlers{Deployment: handler},
 	)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
