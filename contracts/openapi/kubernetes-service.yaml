@@ -766,8 +766,8 @@ components:
       in: query
       required: false
       description: >-
-        Exact match against `involved_object.name`. Blank or repeated values return 400
-        (`invalid_involved_name`).
+        Exact, case-sensitive match against `involved_object.name`. Surrounding whitespace is
+        ignored. Blank or repeated values return 400 (`invalid_involved_name`).
       schema:
         type: string
         minLength: 1
@@ -1954,8 +1954,8 @@ components:
           format: date-time
           description: >-
             Most recent observed timestamp in UTC RFC 3339 format (`lastTimestamp`, falling back to
-            `series.lastObservedTime`, `eventTime`, then `creationTimestamp`). Omitted when no
-            timestamp is set.
+            `series.lastObservedTime`, `firstTimestamp`, `eventTime`, then `creationTimestamp`).
+            Omitted when no timestamp is set.
           example: '2026-12-29T10:05:00Z'
         involved_object:
           $ref: '#/components/schemas/EventInvolvedObject'

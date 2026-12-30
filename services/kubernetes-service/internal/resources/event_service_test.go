@@ -263,12 +263,21 @@ func TestListEvents_ResolvesTimestamps(t *testing.T) {
 			createdUTC, createdUTC,
 		},
 		{
-			"first timestamp is not used as the last timestamp",
+			"first timestamp outranks creation for the last timestamp",
 			corev1.Event{
 				ObjectMeta:     metav1.ObjectMeta{CreationTimestamp: createdAt},
 				FirstTimestamp: firstTimestamp,
 			},
-			firstUTC, createdUTC,
+			firstUTC, firstUTC,
+		},
+		{
+			"first timestamp outranks event time for the last timestamp",
+			corev1.Event{
+				ObjectMeta:     metav1.ObjectMeta{CreationTimestamp: createdAt},
+				EventTime:      eventTime,
+				FirstTimestamp: firstTimestamp,
+			},
+			firstUTC, firstUTC,
 		},
 		{"no timestamps", corev1.Event{}, "", ""},
 	}

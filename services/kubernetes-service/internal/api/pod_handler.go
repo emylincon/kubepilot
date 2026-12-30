@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
@@ -130,18 +129,5 @@ func parseStatusFilterOrWriteError(w http.ResponseWriter, r *http.Request, logge
 		return "", false
 	}
 
-	vals, present := values[queryParamStatus]
-	if !present {
-		return "", true
-	}
-	if len(vals) > 1 {
-		writeError(w, r, logger, http.StatusBadRequest, errCodeInvalidStatus, "Query parameter 'status' must not be specified more than once.")
-		return "", false
-	}
-	trimmed := strings.TrimSpace(vals[0])
-	if trimmed == "" {
-		writeError(w, r, logger, http.StatusBadRequest, errCodeInvalidStatus, "Query parameter 'status' must not be blank.")
-		return "", false
-	}
-	return trimmed, true
+	return parseOptionalNonBlankParam(w, r, logger, values, queryParamStatus, errCodeInvalidStatus)
 }

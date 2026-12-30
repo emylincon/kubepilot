@@ -68,10 +68,10 @@ func (s *EventService) ListEvents(
 
 	sortable := make([]sortableEvent, 0, len(events))
 	for _, ev := range events {
-		normalised, sortTime, hasTime := normaliseEvent(ev, s.clusterID)
-		if !matchesEventFilter(normalised, filter) {
+		if !matchesEventFilter(ev, filter) {
 			continue
 		}
+		normalised, sortTime, hasTime := normaliseEvent(ev, s.clusterID)
 		sortable = append(sortable, sortableEvent{
 			event:    normalised,
 			sortTime: sortTime,
@@ -106,7 +106,7 @@ func (s *EventService) ListEvents(
 	return models.Paginate(items, query, s.clusterID), nil
 }
 
-func matchesEventFilter(ev models.Event, filter models.EventFilter) bool {
+func matchesEventFilter(ev *corev1.Event, filter models.EventFilter) bool {
 	if filter.InvolvedKind != "" && !strings.EqualFold(ev.InvolvedObject.Kind, filter.InvolvedKind) {
 		return false
 	}
@@ -197,11 +197,7 @@ func extractLastEventTime(ev *corev1.Event) (time.Time, bool) {
 	if ev.Series != nil && !ev.Series.LastObservedTime.IsZero() {
 		return ev.Series.LastObservedTime.Time, true
 	}
-	if !ev.EventTime.IsZero() {
-		return ev.EventTime.Time, true
-	}
-	if !ev.CreationTimestamp.IsZero() {
-		return ev.CreationTimestamp.Time, true
-	}
-	return time.Time{}, false
+	// With no later observation, reuse the first-seen time so that the fallback cannot make
+	// last_timestamp precede first_timestamp.
+	return extractFirstEventTime(ev)
 }

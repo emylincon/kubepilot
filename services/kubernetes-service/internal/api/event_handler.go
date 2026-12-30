@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -141,41 +140,4 @@ func parseEventFilterOrWriteError(
 		InvolvedName: involvedName,
 		Type:         eventType,
 	}, true
-}
-
-func parseOptionalNonBlankParam(
-	w http.ResponseWriter,
-	r *http.Request,
-	logger *slog.Logger,
-	values url.Values,
-	key, errCode string,
-) (string, bool) {
-	vals, present := values[key]
-	if !present {
-		return "", true
-	}
-	if len(vals) > 1 {
-		writeError(
-			w,
-			r,
-			logger,
-			http.StatusBadRequest,
-			errCode,
-			fmt.Sprintf("Query parameter '%s' must not be specified more than once.", key),
-		)
-		return "", false
-	}
-	trimmed := strings.TrimSpace(vals[0])
-	if trimmed == "" {
-		writeError(
-			w,
-			r,
-			logger,
-			http.StatusBadRequest,
-			errCode,
-			fmt.Sprintf("Query parameter '%s' must not be blank.", key),
-		)
-		return "", false
-	}
-	return trimmed, true
 }

@@ -414,25 +414,37 @@ must match all the filters you send.
 | `involved_name` | Exact, case-sensitive match on `involved_object.name`    | `invalid_involved_name` |
 | `type`          | `Normal` or `Warning`, case-insensitive; no other values | `invalid_event_type`    |
 
-Unlike collection parameters, a blank value is an error, as is a repeated parameter. An
-`involved_kind` or `involved_name` that matches nothing returns an empty list, not 404.
-`label_selector` matches labels on the event itself, not on the object it describes. Most events
-have no labels, so use `involved_kind` and `involved_name` to find the events for an object.
+Unlike collection parameters, a blank value is an error, as is a repeated parameter. Whitespace
+around a value is ignored. An `involved_kind` or `involved_name` that matches nothing returns an
+empty list, not 404. `label_selector` matches labels on the event itself, not on the object it
+describes. Most events have no labels, so use `involved_kind` and `involved_name` to find the events
+for an object.
 
 Events are sorted by `last_timestamp`, newest first, then by namespace and name. Events without any
-timestamp come last. Because new events are added at the start of the list, they can shift items
-between pages while you are paging.
+timestamp come last.
+
+The cursor is an offset into this live list, so events can be repeated or skipped while you are
+paging:
+
+- A new event is added at the start and pushes later events back, so the next page can repeat some.
+- An unread event that recurs gets a newer `last_timestamp` and can move to a page you have already
+  read, so you miss it.
+- An event that expires from a page you have already read moves later events forward, so the next
+  page can skip some.
+
+When you need a complete result, use narrow filters and a high `limit` (up to 500) so that the
+events fit on one page.
 
 Kubernetes components fill in different event fields, so the service uses the first value that is
 set:
 
-| Response field     | Sources, in order                                                                     |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `first_timestamp`  | `firstTimestamp`, `eventTime`, `metadata.creationTimestamp`                           |
-| `last_timestamp`   | `lastTimestamp`, `series.lastObservedTime`, `eventTime`, `metadata.creationTimestamp` |
-| `count`            | `count`, `series.count`, then `1`                                                     |
-| `source.component` | `source.component`, `reportingComponent`                                              |
-| `source.host`      | `source.host`, `reportingInstance`                                                    |
+| Response field     | Sources, in order                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `first_timestamp`  | `firstTimestamp`, `eventTime`, `metadata.creationTimestamp`                                             |
+| `last_timestamp`   | `lastTimestamp`, `series.lastObservedTime`, `firstTimestamp`, `eventTime`, `metadata.creationTimestamp` |
+| `count`            | `count`, `series.count`, then `1`                                                                       |
+| `source.component` | `source.component`, `reportingComponent`                                                                |
+| `source.host`      | `source.host`, `reportingInstance`                                                                      |
 
 Timestamps are UTC RFC 3339 with whole seconds, and are omitted when no source is set. Sorting uses
 the full precision, so events that show the same time can still be in order.

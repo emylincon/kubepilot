@@ -324,8 +324,8 @@ codes.
 ### Event retrieval
 
 The event list endpoint reads the Event informer cache without a Kubernetes API call. The namespace
-and label selector narrow the cache read; the service applies the other filters after it normalises
-each event.
+and label selector narrow the cache read; the service applies the other filters before it normalises
+the remaining events.
 
 ```mermaid
 sequenceDiagram
@@ -350,8 +350,8 @@ sequenceDiagram
       Cache-->>Res: true
       Res->>Cache: List events by namespace and label selector
       Cache-->>Res: Matching events
-      Res->>Res: Normalise timestamps, count, and source
       Res->>Res: Filter by involved object and type
+      Res->>Res: Normalise timestamps, count, and source
       Res->>Res: Sort most recent first, then by namespace and name, and paginate
       Res-->>API: Page of events
       API-->>Client: 200 items, limit, next_cursor, cluster_id
@@ -405,7 +405,7 @@ sequenceDiagram
   else Valid query
     Go->>Cache: List Events by namespace and label selector
     Cache-->>Go: Matching Events (synced via informers)
-    Go->>Go: Normalise to API models, filter, sort, and paginate
+    Go->>Go: Filter, normalise to API models, sort, and paginate
     Go-->>UI: 200 OK: items, limit, next_cursor, cluster_id (via Proxy)
   end
 
