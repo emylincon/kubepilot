@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -92,8 +93,9 @@ func (r *KubernetesReadiness) IsReady(ctx context.Context) bool {
 	if err := r.client.CheckHealth(ctx); err != nil {
 		if r.logger != nil {
 			_, code, _ := kubernetes.MapError(err)
-			r.logger.WarnContext(
+			r.logger.LogAttrs(
 				ctx,
+				kubernetesErrorLevel(err),
 				"kubernetes readiness check failed",
 				slog.String("request_id", middleware.RequestIDFromContext(ctx)),
 				slog.String("error_code", code),
@@ -189,4 +191,25 @@ func writeError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, sta
 			RequestID: middleware.RequestIDFromContext(r.Context()),
 		},
 	})
+}
+
+func writeKubernetesError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, logMsg string, err error) {
+	status, code, message := kubernetes.MapError(err)
+	logger.LogAttrs(
+		r.Context(),
+		kubernetesErrorLevel(err),
+		logMsg,
+		slog.String("request_id", middleware.RequestIDFromContext(r.Context())),
+		slog.String("error_code", code),
+		slog.String("reason", kubernetes.ErrorReason(err)),
+		slog.Int("status", status),
+	)
+	writeError(w, r, logger, status, code, message)
+}
+
+func kubernetesErrorLevel(err error) slog.Level {
+	if errors.Is(err, context.Canceled) {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }

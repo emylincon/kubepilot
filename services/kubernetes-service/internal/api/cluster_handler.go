@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
-	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/middleware"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 )
 
@@ -63,16 +61,7 @@ func (h *ClusterHandler) ListClusters(w http.ResponseWriter, r *http.Request) {
 func (h *ClusterHandler) fetchClusterInfo(w http.ResponseWriter, r *http.Request) (models.ClusterInfo, bool) {
 	version, err := h.client.ServerVersion(r.Context())
 	if err != nil {
-		status, code, message := kubernetes.MapError(err)
-		h.logger.WarnContext(
-			r.Context(),
-			"kubernetes cluster check failed",
-			slog.String("request_id", middleware.RequestIDFromContext(r.Context())),
-			slog.String("error_code", code),
-			slog.String("reason", kubernetes.ErrorReason(err)),
-			slog.Int("status", status),
-		)
-		writeError(w, r, h.logger, status, code, message)
+		writeKubernetesError(w, r, h.logger, "kubernetes cluster check failed", err)
 		return models.ClusterInfo{}, false
 	}
 
