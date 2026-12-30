@@ -23,6 +23,7 @@ const (
 	servicesPath          = "/api/v1/services"
 	serviceEndpointsPath  = "/api/v1/services/{namespace}/{name}/endpoints"
 	workloadHealthPath    = "/api/v1/workloads/health"
+	eventsPath            = "/api/v1/events"
 )
 
 // Handlers groups the optional resource HTTP handlers registered by NewRouter.
@@ -36,6 +37,7 @@ type Handlers struct {
 	Service        *ServiceHandler
 	WorkloadHealth *WorkloadHealthHandler
 	PodLogs        *PodLogsHandler
+	Event          *EventHandler
 }
 
 // NewRouter constructs the HTTP handler tree for the Kubernetes service.
@@ -80,6 +82,9 @@ func NewRouter(
 	}
 	if handlers.PodLogs != nil {
 		mux.HandleFunc("GET "+podLogsPath, handlers.PodLogs.GetPodLogs)
+	}
+	if handlers.Event != nil {
+		mux.HandleFunc("GET "+eventsPath, handlers.Event.ListEvents)
 	}
 
 	recovery := middleware.Recovery(logger, func(w http.ResponseWriter, r *http.Request) {

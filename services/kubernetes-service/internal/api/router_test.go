@@ -154,6 +154,7 @@ func TestRouterWithEmptyHandlersServesHealthAndReturnsNotFoundForResourceRoutes(
 		"/api/v1/services",
 		"/api/v1/services/default/web/endpoints",
 		"/api/v1/workloads/health",
+		"/api/v1/events",
 	}
 
 	for _, path := range unregisteredRoutes {

@@ -3,8 +3,8 @@
 The Go service in `services/kubernetes-service/` owns all Kubernetes, Prometheus and Loki access
 (see [ADR 0001](../decisions/0001-service-boundaries.md)). It currently connects to one Kubernetes
 cluster, caches its Pods, Deployments, Nodes and Events in memory, and serves health, readiness,
-cluster metadata, namespaces, nodes, pods, container logs, deployments, services and a workload
-health summary. No endpoint returns the cached Events yet. Prometheus and Loki access is planned.
+cluster metadata, namespaces, nodes, pods, container logs, deployments, services, a workload health
+summary and events. Prometheus and Loki access is planned.
 
 ## Prerequisites
 
@@ -60,6 +60,8 @@ curl -i http://localhost:8080/api/v1/deployments/kube-system/coredns/history
 curl -i "http://localhost:8080/api/v1/services?namespace=kube-system"
 curl -i http://localhost:8080/api/v1/services/kube-system/kube-dns/endpoints
 curl -i http://localhost:8080/api/v1/workloads/health
+curl -i "http://localhost:8080/api/v1/events?type=Warning&limit=10"
+curl -i "http://localhost:8080/api/v1/events?namespace=kube-system&involved_kind=Pod"
 ```
 
 To read container logs, replace `<pod-name>` with a name from the pod list:
@@ -135,8 +137,8 @@ the caches through the `Manager` listers: `Pods()`, `Deployments()`, `Nodes()` a
 the returned objects as read-only, because they are shared with the cache. `internal/resources/`
 reads the Node cache for [nodes](#namespaces-and-nodes), the Pod cache for [pods](#pods) and to
 check the target of [container log](#container-logs) requests, the Deployment cache for
-[deployments](#deployments), and both the Pod and Deployment caches for
-[workload health](#workload-health). The Event cache has no readers yet.
+[deployments](#deployments), both the Pod and Deployment caches for
+[workload health](#workload-health), and the Event cache for [events](#events).
 
 - **Startup:** informers start after the HTTP listener binds and sync in the background. The service
   does not wait for them before serving; `/api/v1/ready` returns 503 until all four have synced.
@@ -184,6 +186,7 @@ requests from the [API contract viewer](local-stack.md#api-contract-viewer).
   [Services and endpoints](#services-and-endpoints).
 - `/api/v1/workloads/health` returns pod and deployment health counts. See
   [Workload health](#workload-health).
+- `/api/v1/events` returns a paginated list of events, most recent first. See [Events](#events).
 - Send `X-Request-ID` to correlate a request with its logs. The service returns the ID it used, and
   replaces a missing or invalid value with a generated UUID.
 
@@ -395,11 +398,67 @@ The first matching row determines `overall_health`:
 Pods with `unknown` health are counted in `pods.unknown` but do not affect `overall_health`. A
 namespace that does not exist returns zero counts and `healthy`, not 404.
 
+### Events
+
+`internal/resources/event_service.go` reads the Event [informer cache](#informer-caches) and
+converts events to API models. `/api/v1/events` does not call the Kubernetes API. It returns 503
+`service_unavailable` until all four caches have synced, then keeps returning the last known events
+during a Kubernetes API outage.
+
+The endpoint accepts every [collection parameter](#collection-queries), plus these filters. An event
+must match all the filters you send.
+
+| Parameter       | Match                                                    | Error code (status 400) |
+| --------------- | -------------------------------------------------------- | ----------------------- |
+| `involved_kind` | Case-insensitive match on `involved_object.kind`         | `invalid_involved_kind` |
+| `involved_name` | Exact, case-sensitive match on `involved_object.name`    | `invalid_involved_name` |
+| `type`          | `Normal` or `Warning`, case-insensitive; no other values | `invalid_event_type`    |
+
+Unlike collection parameters, a blank value is an error, as is a repeated parameter. Whitespace
+around a value is ignored. An `involved_kind` or `involved_name` that matches nothing returns an
+empty list, not 404. `label_selector` matches labels on the event itself, not on the object it
+describes. Most events have no labels, so use `involved_kind` and `involved_name` to find the events
+for an object.
+
+Events are sorted by `last_timestamp`, newest first, then by namespace and name. Events without any
+timestamp come last.
+
+The cursor is an offset into this live list, so events can be repeated or skipped while you are
+paging:
+
+- A new event is added at the start and pushes later events back, so the next page can repeat some.
+- An unread event that recurs gets a newer `last_timestamp` and can move to a page you have already
+  read, so you miss it.
+- An event that expires from a page you have already read moves later events forward, so the next
+  page can skip some.
+
+When you need a complete result, use narrow filters and a high `limit` (up to 500) so that the
+events fit on one page.
+
+Kubernetes components fill in different event fields, so the service uses the first value that is
+set:
+
+| Response field     | Sources, in order                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `first_timestamp`  | `firstTimestamp`, `eventTime`, `metadata.creationTimestamp`                                             |
+| `last_timestamp`   | `lastTimestamp`, `series.lastObservedTime`, `firstTimestamp`, `eventTime`, `metadata.creationTimestamp` |
+| `count`            | `count`, `series.count`, then `1`                                                                       |
+| `source.component` | `source.component`, `reportingComponent`                                                                |
+| `source.host`      | `source.host`, `reportingInstance`                                                                      |
+
+Timestamps are UTC RFC 3339 with whole seconds, and are omitted when no source is set. Sorting uses
+the full precision, so events that show the same time can still be in order.
+
+Kubernetes deletes events after a retention period, one hour by default, and they then leave the
+cache. An empty list therefore does not prove that nothing happened. Event messages are returned
+without redaction; treat them as untrusted.
+
 ### Collection queries
 
-The namespace, node, pod, deployment and service list endpoints share the query parameters, errors
-and response envelope below, and later resource list endpoints will too. The [pod](#pods) and
-[deployment](#deployments) lists also accept `status`. `/api/v1/clusters` is not paginated. See
+The namespace, node, pod, deployment, service and event list endpoints share the query parameters,
+errors and response envelope below, and later resource list endpoints will too. The [pod](#pods) and
+[deployment](#deployments) lists also accept `status`, and the [event](#events) list accepts
+`involved_kind`, `involved_name` and `type`. `/api/v1/clusters` is not paginated. See
 [ADR 0005](../decisions/0005-resource-pagination-and-filtering.md) for the reasoning.
 
 | Parameter        | Default        | Accepted values                                 | Error code (status 400)  |
@@ -414,7 +473,8 @@ parser still rejects an invalid value.
 
 An empty parameter in the table counts as omitted. URL-encode selectors, for example
 `label_selector=env%20in%20(prod,staging)`. If several parameters are invalid, the response reports
-only the first, in the order of the table; `status` is checked last.
+only the first, in the order of the table. Endpoint-specific filters are checked last, in the order
+listed for that endpoint.
 
 A page has this format, where the fields of each item depend on the endpoint:
 
@@ -428,9 +488,9 @@ A page has this format, where the fields of each item depend on the endpoint:
 ```
 
 `items` is `[]` when nothing matches, and `next_cursor` is omitted on the last page. To read every
-page, repeat the request with `cursor` set to `next_cursor` until it is absent. Keep `namespace`,
-`label_selector` and `status` unchanged: the cursor does not record them, so the service cannot
-detect a change. Clients must not parse or build cursors.
+page, repeat the request with `cursor` set to `next_cursor` until it is absent. Keep every filter
+unchanged: the cursor does not record them, so the service cannot detect a change. Clients must not
+parse or build cursors.
 
 To add a list endpoint:
 
