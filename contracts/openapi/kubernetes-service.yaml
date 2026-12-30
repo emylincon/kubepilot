@@ -716,14 +716,16 @@ paths:
       description: >-
         Returns Kubernetes events from the Event informer cache, ordered most-recent-first with
         deterministic `(namespace, name)` tie-breakers. Supports filtering by `namespace`,
-        `label_selector` (matched against the event's own labels), `involved_kind`,
-        `involved_name`, and `type` (`Normal` or `Warning`), plus cursor pagination. Results may be
-        stale during a Kubernetes API outage; check `/ready` for live API connectivity.
+        `label_selector`, `involved_kind`, `involved_name`, and `type` (`Normal` or `Warning`), plus
+        cursor pagination. To find the events for a pod or other object, use `involved_kind` and
+        `involved_name`; `label_selector` matches the event's own labels, not the labels of the
+        object it describes. Results may be stale during a Kubernetes API outage; check `/ready`
+        for live API connectivity.
       security: []
       parameters:
         - $ref: '#/components/parameters/RequestID'
         - $ref: '#/components/parameters/NamespaceQuery'
-        - $ref: '#/components/parameters/LabelSelectorQuery'
+        - $ref: '#/components/parameters/EventLabelSelectorQuery'
         - $ref: '#/components/parameters/InvolvedKindQuery'
         - $ref: '#/components/parameters/InvolvedNameQuery'
         - $ref: '#/components/parameters/EventTypeQuery'
@@ -848,6 +850,17 @@ components:
       schema:
         type: string
         example: app=payments-api
+    EventLabelSelectorQuery:
+      name: label_selector
+      in: query
+      required: false
+      description: >-
+        Kubernetes label selector expression (equality-based or set-based), matched against the
+        labels on the event itself, not the labels of the involved object. Most events have no
+        labels, so a pod label such as `app=payments-api` usually returns an empty list. To find
+        the events for an object, use `involved_kind` and `involved_name` instead.
+      schema:
+        type: string
     LimitQuery:
       name: limit
       in: query
