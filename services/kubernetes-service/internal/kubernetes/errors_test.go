@@ -17,6 +17,55 @@ import (
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
 )
 
+// statusClientClosedRequest is the non-standard status for requests the client abandoned.
+// net/http does not define a constant for it.
+const statusClientClosedRequest = 499
+
+func TestErrorReason(t *testing.T) {
+	t.Parallel()
+
+	transportError := func(cause error) error {
+		return &url.Error{Op: "Get", URL: "https://10.0.0.1:6443/version", Err: cause}
+	}
+
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"cancelled", context.Canceled, "cancelled"},
+		{"cancelled in transport", transportError(context.Canceled), "cancelled"},
+		{
+			"cancelled while dialling",
+			transportError(&net.OpError{Op: "dial", Net: "tcp", Err: context.Canceled}),
+			"cancelled",
+		},
+		{"deadline exceeded", context.DeadlineExceeded, "timeout"},
+		{"deadline exceeded in transport", transportError(context.DeadlineExceeded), "timeout"},
+		{"service unavailable", apierrors.NewServiceUnavailable("overloaded"), "service_unavailable"},
+		{
+			"connection refused",
+			transportError(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}),
+			"network",
+		},
+		{"other transport failure", transportError(errors.New("malformed response")), "transport"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := kubernetes.ErrorReason(tc.err); got != tc.want {
+				t.Errorf("expected reason %q, got %q", tc.want, got)
+			}
+			wrapped := fmt.Errorf("get server version: %w", tc.err)
+			if got := kubernetes.ErrorReason(wrapped); got != tc.want {
+				t.Errorf("expected wrapped error reason %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestMapError(t *testing.T) {
 	t.Parallel()
 
@@ -39,6 +88,13 @@ func TestMapError(t *testing.T) {
 		{"unauthorized", apierrors.NewUnauthorized(secret), http.StatusUnauthorized, "kubernetes_unauthorized"},
 		{"forbidden", apierrors.NewForbidden(pods, secret, errors.New(secret)), http.StatusForbidden, "kubernetes_forbidden"},
 		{"not found", apierrors.NewNotFound(pods, secret), http.StatusNotFound, "kubernetes_not_found"},
+		{"cancelled", context.Canceled, statusClientClosedRequest, "request_cancelled"},
+		{"cancelled in transport", transportError(context.Canceled), statusClientClosedRequest, "request_cancelled"},
+		{
+			"cancelled while dialling",
+			transportError(&net.OpError{Op: "dial", Net: "tcp", Err: context.Canceled}),
+			statusClientClosedRequest, "request_cancelled",
+		},
 		{"deadline exceeded", context.DeadlineExceeded, http.StatusGatewayTimeout, "kubernetes_timeout"},
 		{"deadline exceeded in transport", transportError(context.DeadlineExceeded), http.StatusGatewayTimeout, "kubernetes_timeout"},
 		{"API timeout", apierrors.NewTimeoutError(secret, 1), http.StatusGatewayTimeout, "kubernetes_timeout"},

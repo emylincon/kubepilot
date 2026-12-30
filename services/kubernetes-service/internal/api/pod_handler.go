@@ -10,7 +10,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/middleware"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/resources"
@@ -110,16 +109,7 @@ func (h *PodHandler) handleServiceError(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	status, code, message := kubernetes.MapError(err)
-	h.logger.WarnContext(
-		r.Context(),
-		logMsg,
-		slog.String("request_id", middleware.RequestIDFromContext(r.Context())),
-		slog.String("error_code", code),
-		slog.String("reason", kubernetes.ErrorReason(err)),
-		slog.Int("status", status),
-	)
-	writeError(w, r, h.logger, status, code, message)
+	writeKubernetesError(w, r, h.logger, logMsg, err)
 }
 
 func parseStatusFilterOrWriteError(w http.ResponseWriter, r *http.Request, logger *slog.Logger) (string, bool) {

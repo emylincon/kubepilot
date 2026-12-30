@@ -519,9 +519,17 @@ caches use it while the caches are unsynced.
 | 401    | `kubernetes_unauthorized` | Kubernetes rejected the service's credentials    |
 | 403    | `kubernetes_forbidden`    | The credentials lack permission                  |
 | 404    | `kubernetes_not_found`    | Kubernetes returned not found                    |
+| 499    | `request_cancelled`       | The client cancelled the request                 |
 | 502    | `kubernetes_error`        | Any other Kubernetes API error                   |
 | 503    | `kubernetes_unavailable`  | The Kubernetes API is unreachable or unavailable |
 | 504    | `kubernetes_timeout`      | The request timed out                            |
+
+499 is a non-standard status. The client has normally disconnected before it is sent, so expect to
+see it in logs rather than in responses. It does not indicate a Kubernetes API problem.
+
+These failures are logged at `warn`, except client cancellations, which are logged at `debug` with
+the reason `cancelled`. The same applies to the Kubernetes check in `/api/v1/ready`. The separate
+`http request completed` record for a cancelled request is still logged at `info`.
 
 A 401 or 403 refers to the service's own Kubernetes credentials, not the caller's. To diagnose a
 failure, repeat the failing request and find its `request_id` and `error_code` in the logs. Raw

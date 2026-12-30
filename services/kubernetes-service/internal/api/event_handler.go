@@ -10,7 +10,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/kubernetes"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/middleware"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/resources"
@@ -77,16 +76,7 @@ func (h *EventHandler) handleServiceError(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	status, code, message := kubernetes.MapError(err)
-	h.logger.WarnContext(
-		r.Context(),
-		"kubernetes list events failed",
-		slog.String("request_id", middleware.RequestIDFromContext(r.Context())),
-		slog.String("error_code", code),
-		slog.String("reason", kubernetes.ErrorReason(err)),
-		slog.Int("status", status),
-	)
-	writeError(w, r, h.logger, status, code, message)
+	writeKubernetesError(w, r, h.logger, "kubernetes list events failed", err)
 }
 
 func parseEventFilterOrWriteError(

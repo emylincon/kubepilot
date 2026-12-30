@@ -11,6 +11,12 @@ import (
 )
 
 const (
+	// StatusClientClosedRequest is the non-standard HTTP status code used when the
+	// client closes the connection or cancels the request before a response is sent.
+	StatusClientClosedRequest = 499
+
+	// ErrorCodeCancelled indicates the client cancelled the request before completion.
+	ErrorCodeCancelled = "request_cancelled"
 	// ErrorCodeUnauthorized indicates the service's Kubernetes credentials were rejected.
 	ErrorCodeUnauthorized = "kubernetes_unauthorized"
 	// ErrorCodeForbidden indicates the service lacks RBAC permission for the requested resource.
@@ -36,6 +42,8 @@ func MapError(err error) (int, string, string) {
 		return http.StatusForbidden, ErrorCodeForbidden, "Access to the requested Kubernetes resource is forbidden."
 	case apierrors.IsNotFound(err):
 		return http.StatusNotFound, ErrorCodeNotFound, "The requested Kubernetes resource was not found."
+	case errors.Is(err, context.Canceled):
+		return StatusClientClosedRequest, ErrorCodeCancelled, "The request was cancelled."
 	case isTimeoutError(err):
 		return http.StatusGatewayTimeout, ErrorCodeTimeout, "The Kubernetes API request timed out."
 	case isUnavailableError(err):
@@ -55,6 +63,8 @@ func ErrorReason(err error) string {
 		return "forbidden"
 	case apierrors.IsNotFound(err):
 		return "not_found"
+	case errors.Is(err, context.Canceled):
+		return "cancelled"
 	case isTimeoutError(err):
 		return "timeout"
 	case apierrors.IsServiceUnavailable(err):
