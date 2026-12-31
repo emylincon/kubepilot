@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -28,6 +29,11 @@ const (
 	// MaxLogSinceSeconds is the maximum relative duration allowed for since_seconds (1 year).
 	// Bounding it prevents nanosecond time.Duration overflow in kubelet.
 	MaxLogSinceSeconds = 365 * 24 * 60 * 60
+
+	// previousLogsUnavailableMessage is the kubelet/API-server 400 message fragment returned
+	// when previous=true is requested for a container with no previous terminated instance.
+	// Kubernetes does not expose a structured reason for this case (confirmed on Kind v1.37.0).
+	previousLogsUnavailableMessage = "previous terminated container"
 )
 
 var (
@@ -35,6 +41,8 @@ var (
 	ErrContainerRequired = errors.New("container name is required")
 	// ErrContainerNotFound is returned when the requested container does not exist on the pod.
 	ErrContainerNotFound = errors.New("container not found")
+	// ErrContainerNotStarted is returned when current logs are requested for a container that is waiting to start.
+	ErrContainerNotStarted = errors.New("container has not started")
 	// ErrPreviousLogsUnavailable is returned when previous=true is requested but no previous container logs exist.
 	ErrPreviousLogsUnavailable = errors.New("previous container logs unavailable")
 )
@@ -121,10 +129,7 @@ func (s *PodLogsService) GetPodLogs(
 
 	stream, err := s.fetcher.GetLogs(ctx, namespace, name, logOpts)
 	if err != nil {
-		if query.Previous && (apierrors.IsBadRequest(err) || apierrors.IsNotFound(err)) {
-			return models.PodLogs{}, fmt.Errorf("get pod logs %s/%s: %w", namespace, name, ErrPreviousLogsUnavailable)
-		}
-		return models.PodLogs{}, fmt.Errorf("get pod logs %s/%s: %w", namespace, name, err)
+		return models.PodLogs{}, fmt.Errorf("get pod logs %s/%s: %w", namespace, name, classifyLogFetchError(pod, container, query.Previous, err))
 	}
 	defer func() {
 		_ = stream.Close()
@@ -222,4 +227,38 @@ func resolvePodContainer(pod *corev1.Pod, requested string) (string, error) {
 		}
 	}
 	return "", ErrContainerNotFound
+}
+
+func classifyLogFetchError(pod *corev1.Pod, container string, previous bool, err error) error {
+	if apierrors.IsNotFound(err) {
+		return ErrPodNotFound
+	}
+	if apierrors.IsBadRequest(err) {
+		if previous && isPreviousLogsUnavailableError(err) {
+			return ErrPreviousLogsUnavailable
+		}
+		if !previous && isContainerWaiting(pod, container) {
+			return ErrContainerNotStarted
+		}
+	}
+	return err
+}
+
+func isPreviousLogsUnavailableError(err error) bool {
+	return strings.Contains(err.Error(), previousLogsUnavailableMessage)
+}
+
+func isContainerWaiting(pod *corev1.Pod, container string) bool {
+	for _, statuses := range [][]corev1.ContainerStatus{
+		pod.Status.ContainerStatuses,
+		pod.Status.InitContainerStatuses,
+		pod.Status.EphemeralContainerStatuses,
+	} {
+		for _, cs := range statuses {
+			if cs.Name == container {
+				return cs.State.Waiting != nil
+			}
+		}
+	}
+	return false
 }

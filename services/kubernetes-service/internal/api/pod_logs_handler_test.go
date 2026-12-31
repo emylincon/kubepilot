@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/api"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/resources"
@@ -239,6 +241,8 @@ func TestPodLogsEndpointMapsServiceErrors(t *testing.T) {
 			"unavailable previous logs",
 			resources.ErrPreviousLogsUnavailable, http.StatusNotFound, "previous_logs_unavailable",
 		},
+		{"container not started", resources.ErrContainerNotStarted, http.StatusConflict, "container_not_started"},
+		{"bad request", apierrors.NewBadRequest(sensitiveText), http.StatusBadGateway, "kubernetes_error"},
 	}
 	tests = append(tests, upstreamErrors...)
 
@@ -269,6 +273,29 @@ func TestPodLogsEndpointNamesMissingPod(t *testing.T) {
 	}
 	if want := "Pod payments/api was not found."; resp.Error.Message != want {
 		t.Errorf("expected message %q, got %q", want, resp.Error.Message)
+	}
+}
+
+func TestPodLogsEndpointHidesKubernetesDetailWhenContainerNotStarted(t *testing.T) {
+	t.Parallel()
+
+	const upstreamDetail = "trying and failing to pull image"
+	err := fmt.Errorf("%w: %w", resources.ErrContainerNotStarted, apierrors.NewBadRequest(
+		`container "app" in pod "api" is waiting to start: `+upstreamDetail,
+	))
+
+	// The container parameter is optional for a pod with one container.
+	for _, query := range []string{"", "?container=app"} {
+		rec := servePodLogs(&stubPodLogsService{err: err}, http.MethodGet, podLogsPath+query)
+
+		if rec.Code != http.StatusConflict {
+			t.Errorf("expected status 409 for query %q, got %d", query, rec.Code)
+		}
+		assertSafeError(t, rec, "container_not_started")
+
+		if body := rec.Body.String(); strings.Contains(body, upstreamDetail) {
+			t.Errorf("expected response not to expose the Kubernetes message, got %s", body)
+		}
 	}
 }
 

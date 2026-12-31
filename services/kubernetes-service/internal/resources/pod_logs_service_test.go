@@ -117,6 +117,22 @@ func podWithEveryContainerKind() *corev1.Pod {
 	return pod
 }
 
+// podInState has a single regular container named app in the given state.
+func podInState(state corev1.ContainerState) *corev1.Pod {
+	pod := podWithContainers("app")
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: state}}
+	return pod
+}
+
+// podWithContainerStates sets the state of each container of podWithEveryContainerKind.
+func podWithContainerStates(app, migrate, debugger corev1.ContainerState) *corev1.Pod {
+	pod := podWithEveryContainerKind()
+	pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "app", State: app}}
+	pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "migrate", State: migrate}}
+	pod.Status.EphemeralContainerStatuses = []corev1.ContainerStatus{{Name: "debugger", State: debugger}}
+	return pod
+}
+
 func newPodLogsService(
 	t *testing.T, fetcher resources.PodLogFetcher, pods ...*corev1.Pod,
 ) *resources.PodLogsService {
@@ -439,39 +455,88 @@ func TestGetPodLogs_PreservesListerErrors(t *testing.T) {
 func TestGetPodLogs_ClassifiesFetchErrors(t *testing.T) {
 	t.Parallel()
 
+	waiting := corev1.ContainerState{
+		Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"},
+	}
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+
 	pods := schema.GroupResource{Resource: "pods"}
-	badRequest := apierrors.NewBadRequest("previous terminated container not found")
+	// These messages match the responses confirmed on Kind v1.37.0.
+	creating := apierrors.NewBadRequest(`container "app" in pod "api" is waiting to start: ContainerCreating`)
+	pullFailed := apierrors.NewBadRequest(
+		`container "app" in pod "api" is waiting to start: trying and failing to pull image`,
+	)
+	noPrevious := apierrors.NewBadRequest(`previous terminated container "app" in pod "api" not found`)
+	unrelated := apierrors.NewBadRequest("invalid log options")
 	notFound := apierrors.NewNotFound(pods, "api")
 	forbidden := apierrors.NewForbidden(pods, "api", errors.New("denied"))
 
 	tests := []struct {
-		name            string
-		isPrevious      bool
-		err             error
-		wantUnavailable bool
+		name       string
+		pod        *corev1.Pod
+		container  string
+		isPrevious bool
+		err        error
+		// wantErr is nil when the fetch error itself must be preserved.
+		wantErr error
 	}{
-		{"previous with bad request", true, badRequest, true},
-		{"previous with not found", true, notFound, true},
-		{"previous with forbidden", true, forbidden, false},
-		{"current with bad request", false, badRequest, false},
-		{"current with not found", false, notFound, false},
-		{"current with forbidden", false, forbidden, false},
+		{"current while creating", podInState(waiting), "app", false, creating, resources.ErrContainerNotStarted},
+		{
+			"current while image pull backs off",
+			podInState(corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}),
+			"app", false, pullFailed, resources.ErrContainerNotStarted,
+		},
+		{"current with waiting default container", podInState(waiting), "", false, creating, resources.ErrContainerNotStarted},
+		{
+			"current with waiting init container", podWithContainerStates(running, waiting, running), "migrate", false,
+			apierrors.NewBadRequest(`container "migrate" in pod "api" is waiting to start: PodInitializing`),
+			resources.ErrContainerNotStarted,
+		},
+		{
+			"current with waiting ephemeral container", podWithContainerStates(running, running, waiting), "debugger", false,
+			apierrors.NewBadRequest(`container "debugger" in pod "api" is waiting to start: ContainerCreating`),
+			resources.ErrContainerNotStarted,
+		},
+		{"current with only other containers waiting", podWithContainerStates(running, waiting, waiting), "app", false, unrelated, nil},
+		{"current with bad request while running", podInState(running), "app", false, unrelated, nil},
+		{"current with bad request and no status", podWithContainers("app"), "app", false, unrelated, nil},
+		{"current with not found", podInState(running), "app", false, notFound, resources.ErrPodNotFound},
+		{"current with not found while waiting", podInState(waiting), "app", false, notFound, resources.ErrPodNotFound},
+		{"current with forbidden while waiting", podInState(waiting), "app", false, forbidden, nil},
+
+		{"previous with no previous container", podInState(running), "app", true, noPrevious, resources.ErrPreviousLogsUnavailable},
+		{"previous with no previous container while waiting", podInState(waiting), "app", true, noPrevious, resources.ErrPreviousLogsUnavailable},
+		{"previous with unrelated bad request", podInState(running), "app", true, unrelated, nil},
+		{"previous with unrelated bad request while waiting", podInState(waiting), "app", true, unrelated, nil},
+		{"previous with not found", podInState(running), "app", true, notFound, resources.ErrPodNotFound},
+		{"previous with forbidden", podInState(running), "app", true, forbidden, nil},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			service := newPodLogsService(t, &stubLogFetcher{err: tc.err}, podWithContainers("app"))
-			_, err := service.GetPodLogs(
-				t.Context(), "payments", "api", models.PodLogsQuery{Previous: tc.isPrevious},
-			)
+			service := newPodLogsService(t, &stubLogFetcher{err: tc.err}, tc.pod)
+			_, err := service.GetPodLogs(t.Context(), "payments", "api", models.PodLogsQuery{
+				Container: tc.container,
+				Previous:  tc.isPrevious,
+			})
 
-			if got := errors.Is(err, resources.ErrPreviousLogsUnavailable); got != tc.wantUnavailable {
-				t.Errorf("expected ErrPreviousLogsUnavailable match %t, got error %v", tc.wantUnavailable, err)
+			wantErr := tc.wantErr
+			if wantErr == nil {
+				wantErr = tc.err
 			}
-			if !tc.wantUnavailable && !errors.Is(err, tc.err) {
-				t.Errorf("expected the fetch error to be preserved, got %v", err)
+			if !errors.Is(err, wantErr) {
+				t.Errorf("expected error %v, got %v", wantErr, err)
+			}
+			for _, sentinel := range []error{
+				resources.ErrContainerNotStarted,
+				resources.ErrPreviousLogsUnavailable,
+				resources.ErrPodNotFound,
+			} {
+				if !errors.Is(wantErr, sentinel) && errors.Is(err, sentinel) {
+					t.Errorf("expected error not to match %v, got %v", sentinel, err)
+				}
 			}
 		})
 	}

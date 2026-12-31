@@ -29,6 +29,7 @@ const (
 	errCodeInvalidSinceSeconds     = "invalid_since_seconds"
 	errCodeContainerRequired       = "container_required"
 	errCodeContainerNotFound       = "container_not_found"
+	errCodeContainerNotStarted     = "container_not_started"
 	errCodePreviousLogsUnavailable = "previous_logs_unavailable"
 )
 
@@ -123,6 +124,20 @@ func (h *PodLogsHandler) handleServiceError(
 			http.StatusNotFound,
 			errCodeContainerNotFound,
 			fmt.Sprintf("Container %q was not found in pod %s/%s.", container, namespace, name),
+		)
+		return
+	case errors.Is(err, resources.ErrContainerNotStarted):
+		msg := fmt.Sprintf("Container in pod %s/%s has not started yet.", namespace, name)
+		if container != "" {
+			msg = fmt.Sprintf("Container %q in pod %s/%s has not started yet.", container, namespace, name)
+		}
+		writeError(
+			w,
+			r,
+			h.logger,
+			http.StatusConflict,
+			errCodeContainerNotStarted,
+			msg,
 		)
 		return
 	case errors.Is(err, resources.ErrPreviousLogsUnavailable):

@@ -401,17 +401,25 @@ does not report older lines excluded by `tail_lines` or `since_seconds`.
 
 Besides invalid parameters and path segments, the endpoint returns these errors:
 
-| Status | Code                        | Cause                                                                      |
-| ------ | --------------------------- | -------------------------------------------------------------------------- |
-| 400    | `container_required`        | The pod has several regular containers and `container` is missing          |
-| 404    | `pod_not_found`             | The pod is not in the cache                                                |
-| 404    | `container_not_found`       | The pod has no container with that name                                    |
-| 404    | `previous_logs_unavailable` | `previous=true`, and Kubernetes rejected the request or returned not found |
-| 503    | `service_unavailable`       | The four caches have not all synced                                        |
+| Status | Code                        | Cause                                                                                 |
+| ------ | --------------------------- | ------------------------------------------------------------------------------------- |
+| 400    | `container_required`        | The pod has several regular containers and `container` is missing                     |
+| 404    | `pod_not_found`             | The pod is not in the cache, or Kubernetes returned not found when reading its logs   |
+| 404    | `container_not_found`       | The pod has no container with that name                                               |
+| 404    | `previous_logs_unavailable` | `previous=true`, and Kubernetes reported that no previous terminated container exists |
+| 409    | `container_not_started`     | Current logs were requested, and the container is still waiting to start              |
+| 503    | `service_unavailable`       | The four caches have not all synced                                                   |
 
-Other failures return a [Kubernetes API error](#kubernetes-api-errors). For example, reading the
-current logs of a container that is still waiting to start usually returns 502 `kubernetes_error`,
-because Kubernetes rejects the request.
+A pod deleted after the cache lookup returns `pod_not_found`, with or without `previous=true`.
+
+`container_not_started` applies to regular, init and ephemeral containers, for example in
+`ContainerCreating` or `ImagePullBackOff`. The service returns it when Kubernetes rejects the
+request with status 400 and the cached pod shows the container as waiting. Retry once the container
+has started; for an image pull failure, check the [pod](#pods) and its [events](#events).
+
+Other failures return a [Kubernetes API error](#kubernetes-api-errors). Any other Kubernetes 400
+response, with or without `previous=true`, returns 502 `kubernetes_error`. Because the waiting check
+uses the cache, a stale entry can also cause a 502 for a container that has not started.
 
 To investigate a container in `CrashLoopBackOff`, use `previous=true` to read the instance that
 crashed.
@@ -615,7 +623,9 @@ To add a list endpoint:
 The cluster, namespace, container log, service, service endpoints and deployment history endpoints
 return the shared error format with one of these codes when a Kubernetes API call fails.
 `/api/v1/ready` always uses `service_unavailable` instead, and the endpoints that read the informer
-caches use it while the caches are unsynced.
+caches use it while the caches are unsynced. The container log endpoint returns `pod_not_found`
+instead of `kubernetes_not_found`; see [Container logs](#container-logs) for its other specific
+codes.
 
 | Status | Code                      | Cause                                            |
 | ------ | ------------------------- | ------------------------------------------------ |
