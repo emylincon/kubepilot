@@ -31,16 +31,18 @@ const hangingFetch: typeof fetch = (_input, init) =>
   });
 
 /** Mimics a server that sends headers and then stalls while streaming the body. */
-const stalledBodyFetch: typeof fetch = (_input, init) => {
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      init?.signal?.addEventListener('abort', () => {
-        controller.error(abortError());
-      });
-    },
-  });
-  return Promise.resolve(new Response(body, { status: 200 }));
-};
+function stalledBodyFetch(status = 200): typeof fetch {
+  return (_input, init) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        init?.signal?.addEventListener('abort', () => {
+          controller.error(abortError());
+        });
+      },
+    });
+    return Promise.resolve(new Response(body, { status }));
+  };
+}
 
 function requestedUrl(): URL {
   const input = fetchMock.mock.calls[0][0];
@@ -201,6 +203,62 @@ describe('apiClient', () => {
       expect(error.message).not.toBe('');
       expect(error.message).not.toContain('secret-upstream-detail');
     });
+
+    it('preserves X-Request-ID header on unstructured HTTP errors', async () => {
+      fetchMock.mockResolvedValue(
+        new Response('Bad Gateway', {
+          status: 502,
+          headers: { 'X-Request-ID': REQUEST_ID },
+        }),
+      );
+
+      const error = await captureApiError(apiGet('/pods'));
+
+      expect(error).toMatchObject({
+        status: 502,
+        code: 'http_error',
+        requestId: REQUEST_ID,
+      });
+    });
+
+    it('preserves HTTP status and X-Request-ID if a non-2xx error body drops mid-stream', async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new TypeError('network connection lost'));
+        },
+      });
+      fetchMock.mockResolvedValue(
+        new Response(body, {
+          status: 503,
+          headers: { 'X-Request-ID': REQUEST_ID },
+        }),
+      );
+
+      const error = await captureApiError(apiGet('/pods'));
+
+      expect(error).toMatchObject({
+        status: 503,
+        code: 'http_error',
+        requestId: REQUEST_ID,
+      });
+    });
+
+    it('fails with invalid_response and preserves X-Request-ID on malformed 200 JSON', async () => {
+      fetchMock.mockResolvedValue(
+        new Response('not-json', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-Request-ID': REQUEST_ID },
+        }),
+      );
+
+      const error = await captureApiError(apiGet('/pods'));
+
+      expect(error).toMatchObject({
+        status: 200,
+        code: 'invalid_response',
+        requestId: REQUEST_ID,
+      });
+    });
   });
 
   it('maps a network failure to network_error', async () => {
@@ -243,10 +301,19 @@ describe('apiClient', () => {
     });
 
     it('applies the timeout while the response body is stalled', async () => {
-      fetchMock.mockImplementation(stalledBodyFetch);
+      fetchMock.mockImplementation(stalledBodyFetch(200));
       const pendingError = captureApiError(apiGet('/pods', undefined, { timeoutMs: 500 }));
 
       await vi.advanceTimersByTimeAsync(500);
+
+      expect(await pendingError).toMatchObject({ status: 0, code: 'timeout' });
+    });
+
+    it('fails with timeout when a non-2xx error body stalls past the timeout', async () => {
+      fetchMock.mockImplementation(stalledBodyFetch(503));
+      const pendingError = captureApiError(apiGet('/pods', undefined, { timeoutMs: 100 }));
+
+      await vi.advanceTimersByTimeAsync(100);
 
       expect(await pendingError).toMatchObject({ status: 0, code: 'timeout' });
     });
@@ -293,36 +360,8 @@ describe('apiClient', () => {
       expect(error).toMatchObject({ status: 0, code: 'aborted' });
     });
 
-    it('fails with timeout when a non-2xx error body stalls past the timeout', async () => {
-      vi.useFakeTimers();
-      fetchMock.mockImplementation((_input, init) => {
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            init?.signal?.addEventListener('abort', () => {
-              controller.error(abortError());
-            });
-          },
-        });
-        return Promise.resolve(new Response(body, { status: 503 }));
-      });
-
-      const pendingError = captureApiError(apiGet('/pods', undefined, { timeoutMs: 100 }));
-      await vi.advanceTimersByTimeAsync(100);
-
-      expect(await pendingError).toMatchObject({ status: 0, code: 'timeout' });
-    });
-
     it('fails with aborted when the caller aborts while reading a non-2xx error body', async () => {
-      fetchMock.mockImplementation((_input, init) => {
-        const body = new ReadableStream<Uint8Array>({
-          start(controller) {
-            init?.signal?.addEventListener('abort', () => {
-              controller.error(abortError());
-            });
-          },
-        });
-        return Promise.resolve(new Response(body, { status: 503 }));
-      });
+      fetchMock.mockImplementation(stalledBodyFetch(503));
 
       const controller = new AbortController();
       const pendingError = captureApiError(
@@ -332,40 +371,6 @@ describe('apiClient', () => {
       controller.abort();
 
       expect(await pendingError).toMatchObject({ status: 0, code: 'aborted' });
-    });
-
-    it('fails with invalid_response and preserves X-Request-ID on malformed 200 JSON', async () => {
-      fetchMock.mockResolvedValue(
-        new Response('not-json', {
-          status: 200,
-          headers: { 'Content-Type': 'application/json', 'X-Request-ID': REQUEST_ID },
-        }),
-      );
-
-      const error = await captureApiError(apiGet('/pods'));
-
-      expect(error).toMatchObject({
-        status: 200,
-        code: 'invalid_response',
-        requestId: REQUEST_ID,
-      });
-    });
-
-    it('preserves X-Request-ID header on unstructured HTTP errors', async () => {
-      fetchMock.mockResolvedValue(
-        new Response('Bad Gateway', {
-          status: 502,
-          headers: { 'X-Request-ID': REQUEST_ID },
-        }),
-      );
-
-      const error = await captureApiError(apiGet('/pods'));
-
-      expect(error).toMatchObject({
-        status: 502,
-        code: 'http_error',
-        requestId: REQUEST_ID,
-      });
     });
   });
 

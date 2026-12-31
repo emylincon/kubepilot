@@ -536,6 +536,12 @@ describe('kubernetesService', () => {
     );
   });
 
+  it.each(['', '.', '..'])('rejects invalid path segment %j', (badSegment) => {
+    expect(() => getPod(badSegment, 'payments-api')).toThrow(RangeError);
+    expect(() => getPod('payments', badSegment)).toThrow(RangeError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('forwards the caller signal so requests can be cancelled', async () => {
     fetchMock.mockImplementation(
       (_input, init) =>

@@ -72,7 +72,8 @@ export interface NodeResources {
   ephemeral_storage: string;
 }
 
-export interface Node {
+/** Normalised Kubernetes node (`Node` schema in OpenAPI). */
+export interface KubernetesNode {
   cluster_id: string;
   name: string;
   health: NodeHealth;
@@ -87,7 +88,7 @@ export interface Node {
   created_at: string | null;
 }
 
-export type NodeListResponse = PaginatedListResponse<Node>;
+export type NodeListResponse = PaginatedListResponse<KubernetesNode>;
 
 export interface ResourceQuantities {
   cpu: string;
@@ -280,7 +281,8 @@ export interface EventSource {
   host?: string;
 }
 
-export interface Event {
+/** Normalised Kubernetes event (`Event` schema in OpenAPI). */
+export interface KubernetesEvent {
   cluster_id: string;
   name: string;
   namespace: string;
@@ -294,7 +296,7 @@ export interface Event {
   source: EventSource;
 }
 
-export type EventListResponse = PaginatedListResponse<Event>;
+export type EventListResponse = PaginatedListResponse<KubernetesEvent>;
 
 export interface ApiErrorDetail {
   code: string;

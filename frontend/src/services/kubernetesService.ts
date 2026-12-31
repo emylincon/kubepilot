@@ -27,6 +27,9 @@ import type {
 import { apiGet, type RequestOptions } from './apiClient';
 
 function encodeSegment(segment: string): string {
+  if (segment === '' || segment === '.' || segment === '..') {
+    throw new RangeError(`Invalid path segment: ${JSON.stringify(segment)}`);
+  }
   return encodeURIComponent(segment);
 }
 

@@ -83,8 +83,9 @@ const page = await listPods({ namespace: 'payments', limit: 50 }, { signal: cont
 List functions, except `listClusters`, return one page. To get the next page, pass `next_cursor`
 back as `cursor` until it is absent.
 
-Failed requests throw an `ApiError` with `status`, `code`, `message` and, for structured API errors,
-`requestId`. Use `isApiError` to narrow a caught value. API errors keep the `code` from the
+Failed requests throw an `ApiError` with `status`, `code`, `message` and, when the server supplies
+one, `requestId` (from the structured error or the `X-Request-ID` response header). Use `isApiError`
+to narrow a caught value. API errors keep the `code` from the
 [OpenAPI specification](../../contracts/openapi/kubernetes-service.yaml); the client adds these:
 
 | Code               | `status`    | Cause                                                     |

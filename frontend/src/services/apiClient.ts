@@ -76,7 +76,7 @@ function isStructuredErrorResponse(value: unknown): value is ErrorResponse {
   );
 }
 
-async function parseErrorResponse(response: Response): Promise<ApiError> {
+async function parseErrorResponse(response: Response, signal: AbortSignal): Promise<ApiError> {
   try {
     const body: unknown = await response.json();
     if (isStructuredErrorResponse(body)) {
@@ -88,7 +88,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
       });
     }
   } catch (err: unknown) {
-    if (!(err instanceof SyntaxError)) {
+    if (signal.aborted) {
       throw err;
     }
   }
@@ -151,7 +151,7 @@ export async function apiGet<T>(
     });
 
     if (!response.ok) {
-      throw await parseErrorResponse(response);
+      throw await parseErrorResponse(response, controller.signal);
     }
 
     try {
