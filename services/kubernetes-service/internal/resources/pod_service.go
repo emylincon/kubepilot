@@ -142,6 +142,7 @@ func normalisePod(pod *corev1.Pod, clusterID string) models.Pod {
 	}
 
 	health, status := classifyPodHealth(pod)
+	reason, message := extractPodReasonAndMessage(pod)
 
 	lbls := make(map[string]string, len(pod.Labels))
 	maps.Copy(lbls, pod.Labels)
@@ -164,6 +165,8 @@ func normalisePod(pod *corev1.Pod, clusterID string) models.Pod {
 		Phase:          phase,
 		Status:         status,
 		Health:         health,
+		Reason:         reason,
+		Message:        message,
 		NodeName:       pod.Spec.NodeName,
 		RestartCount:   restarts + initRestarts,
 		Containers:     containers,
@@ -357,4 +360,22 @@ func allContainersReady(statuses []corev1.ContainerStatus) bool {
 		}
 	}
 	return true
+}
+
+// extractPodReasonAndMessage returns both values from one source so that a reason is never paired
+// with an unrelated message. Pod status outranks the PodScheduled condition, which is used only
+// for Pending pods. The returned message is sanitised.
+func extractPodReasonAndMessage(pod *corev1.Pod) (reason, message string) {
+	if pod.Status.Reason != "" || pod.Status.Message != "" {
+		return pod.Status.Reason, sanitiseContainerMessage(pod.Status.Message)
+	}
+	if pod.Status.Phase != corev1.PodPending {
+		return "", ""
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			return c.Reason, sanitiseContainerMessage(c.Message)
+		}
+	}
+	return "", ""
 }

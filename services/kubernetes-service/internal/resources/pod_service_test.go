@@ -360,6 +360,253 @@ func TestGetPod_ClassifiesHealth(t *testing.T) {
 	}
 }
 
+func withPodStatus(pod *corev1.Pod, reason, message string) *corev1.Pod {
+	pod.Status.Reason = reason
+	pod.Status.Message = message
+	return pod
+}
+
+func withPodScheduled(pod *corev1.Pod, status corev1.ConditionStatus, reason, message string) *corev1.Pod {
+	pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodScheduled, Status: status, Reason: reason, Message: message,
+	})
+	return pod
+}
+
+// podFetchers read a single pod through each PodService method that returns pods.
+var podFetchers = []struct {
+	name  string
+	fetch func(t *testing.T, pod *corev1.Pod) models.Pod
+}{
+	{"GetPod", getPod},
+	{"ListPods", func(t *testing.T, pod *corev1.Pod) models.Pod {
+		t.Helper()
+		resp, err := newPodService(t, pod).ListPods(t.Context(), listQuery(t, "", 50), "")
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if len(resp.Items) != 1 {
+			t.Fatalf("expected 1 pod, got %d", len(resp.Items))
+		}
+		return resp.Items[0]
+	}},
+}
+
+// assertPodJSONField checks a top-level string field of pod's JSON form.
+// An empty want requires the key to be absent, not merely empty.
+func assertPodJSONField(t *testing.T, pod models.Pod, field, want string) {
+	t.Helper()
+
+	body, err := json.Marshal(pod)
+	if err != nil {
+		t.Fatalf("failed to marshal pod: %v", err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatalf("failed to decode pod: %v", err)
+	}
+	got, isPresent := fields[field]
+	if want == "" {
+		if isPresent {
+			t.Errorf("expected %s to be omitted, got %q", field, got)
+		}
+		return
+	}
+	if !isPresent {
+		t.Errorf("expected %s %q, but the field is missing", field, want)
+		return
+	}
+	if got != want {
+		t.Errorf("expected %s %q, got %q", field, want, got)
+	}
+}
+
+func TestPodService_ExposesPodReasonAndMessage(t *testing.T) {
+	t.Parallel()
+
+	const (
+		namespace, name  = "payments", "api"
+		evictedMessage   = "The node was low on resource: memory."
+		unschedulable    = "Unschedulable"
+		schedulerMessage = "0/3 nodes are available: 3 Insufficient cpu."
+	)
+	ready := runningContainer("app", true)
+	pending := func() *corev1.Pod { return newPod(namespace, name, corev1.PodPending) }
+	failed := func() *corev1.Pod { return newPod(namespace, name, corev1.PodFailed) }
+
+	tests := []struct {
+		name        string
+		pod         *corev1.Pod
+		wantReason  string
+		wantMessage string
+		wantHealth  string
+		wantStatus  string
+	}{
+		{
+			"evicted", withPodStatus(failed(), "Evicted", evictedMessage),
+			"Evicted", evictedMessage, "unhealthy", "Failed",
+		},
+		{
+			"deadline exceeded with reason only", withPodStatus(failed(), "DeadlineExceeded", ""),
+			"DeadlineExceeded", "", "unhealthy", "Failed",
+		},
+		{
+			"failed with message only", withPodStatus(failed(), "", evictedMessage),
+			"", evictedMessage, "unhealthy", "Failed",
+		},
+		{
+			"node lost while running",
+			withPodStatus(newPod(namespace, name, corev1.PodRunning, ready), "NodeLost", "Node is unresponsive."),
+			"NodeLost", "Node is unresponsive.", "healthy", "Running",
+		},
+		{
+			"unschedulable",
+			withPodScheduled(pending(), corev1.ConditionFalse, unschedulable, schedulerMessage),
+			unschedulable, schedulerMessage, "unhealthy", "Pending",
+		},
+		{
+			"unschedulable without a message",
+			withPodScheduled(pending(), corev1.ConditionFalse, "SchedulingGated", ""),
+			"SchedulingGated", "", "unhealthy", "Pending",
+		},
+		{
+			"pod status outranks scheduling condition",
+			withPodScheduled(withPodStatus(pending(), "Evicted", evictedMessage),
+				corev1.ConditionFalse, unschedulable, schedulerMessage),
+			"Evicted", evictedMessage, "unhealthy", "Pending",
+		},
+		{
+			// Combining the two sources would pair a reason with an unrelated message.
+			"pod status reason is not mixed with scheduling message",
+			withPodScheduled(withPodStatus(pending(), "Evicted", ""),
+				corev1.ConditionFalse, unschedulable, schedulerMessage),
+			"Evicted", "", "unhealthy", "Pending",
+		},
+		{
+			"pod status message is not mixed with scheduling reason",
+			withPodScheduled(withPodStatus(pending(), "", evictedMessage),
+				corev1.ConditionFalse, unschedulable, schedulerMessage),
+			"", evictedMessage, "unhealthy", "Pending",
+		},
+
+		{
+			"pending and scheduled",
+			withPodScheduled(pending(), corev1.ConditionTrue, "Scheduled", "assigned to worker"),
+			"", "", "unhealthy", "Pending",
+		},
+		{
+			"pending with unknown scheduling",
+			withPodScheduled(pending(), corev1.ConditionUnknown, "SchedulerError", "scheduler failed"),
+			"", "", "unhealthy", "Pending",
+		},
+		{"pending without conditions", pending(), "", "", "unhealthy", "Pending"},
+		{
+			"pending with another false condition",
+			func() *corev1.Pod {
+				pod := pending()
+				pod.Status.Conditions = []corev1.PodCondition{{
+					Type: corev1.PodReady, Status: corev1.ConditionFalse,
+					Reason: "ContainersNotReady", Message: "containers with unready status: [app]",
+				}}
+				return pod
+			}(),
+			"", "", "unhealthy", "Pending",
+		},
+		{
+			"failed ignores scheduling condition",
+			withPodScheduled(failed(), corev1.ConditionFalse, unschedulable, schedulerMessage),
+			"", "", "unhealthy", "Failed",
+		},
+		{
+			"running ignores scheduling condition",
+			withPodScheduled(newPod(namespace, name, corev1.PodRunning, ready),
+				corev1.ConditionFalse, unschedulable, schedulerMessage),
+			"", "", "healthy", "Running",
+		},
+		{"ordinary running", newPod(namespace, name, corev1.PodRunning, ready), "", "", "healthy", "Running"},
+		{
+			"ordinary succeeded",
+			newPod(namespace, name, corev1.PodSucceeded, terminatedContainer("app", "Completed", 0)),
+			"", "", "healthy", "Succeeded",
+		},
+	}
+
+	for _, fetcher := range podFetchers {
+		for _, tc := range tests {
+			t.Run(fetcher.name+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				got := fetcher.fetch(t, tc.pod)
+				assertPodJSONField(t, got, "reason", tc.wantReason)
+				assertPodJSONField(t, got, "message", tc.wantMessage)
+				if got.Health != tc.wantHealth {
+					t.Errorf("expected health %q, got %q", tc.wantHealth, got.Health)
+				}
+				if got.Status != tc.wantStatus {
+					t.Errorf("expected status %q, got %q", tc.wantStatus, got.Status)
+				}
+			})
+		}
+	}
+}
+
+func TestPodService_SanitisesPodMessage(t *testing.T) {
+	t.Parallel()
+
+	const multibyteRune = "é"
+	longMessage := strings.Repeat("x", 2*maxMessageBytes)
+	prefixBytes := maxMessageBytes - len(truncationSuffix)
+
+	messages := []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{
+			"redacts secrets",
+			"dial postgres://admin:hunter2@db:5432/app failed",
+			"dial postgres://" + redacted + "@db:5432/app failed",
+		},
+		{"keeps message at the limit", longMessage[:maxMessageBytes], longMessage[:maxMessageBytes]},
+		{"truncates long message", longMessage, longMessage[:prefixBytes] + truncationSuffix},
+		{
+			// prefixBytes is odd, so a byte-based cut would split a two-byte rune.
+			"truncates on a rune boundary",
+			strings.Repeat(multibyteRune, maxMessageBytes),
+			strings.Repeat(multibyteRune, prefixBytes/len(multibyteRune)) + truncationSuffix,
+		},
+		{
+			"redacts before truncating",
+			longMessage[:prefixBytes-10] + " " + fakeGitHubPAT + " " + longMessage,
+			longMessage[:prefixBytes-10] + " " + redacted[:9] + truncationSuffix,
+		},
+	}
+	sources := []struct {
+		name string
+		pod  func(message string) *corev1.Pod
+	}{
+		{"pod status", func(message string) *corev1.Pod {
+			return withPodStatus(newPod("payments", "api", corev1.PodFailed), "Evicted", message)
+		}},
+		{"scheduling condition", func(message string) *corev1.Pod {
+			return withPodScheduled(newPod("payments", "api", corev1.PodPending),
+				corev1.ConditionFalse, "Unschedulable", message)
+		}},
+	}
+
+	for _, fetcher := range podFetchers {
+		for _, source := range sources {
+			for _, tc := range messages {
+				t.Run(fetcher.name+"/"+source.name+"/"+tc.name, func(t *testing.T) {
+					t.Parallel()
+
+					assertPodJSONField(t, fetcher.fetch(t, source.pod(tc.message)), "message", tc.want)
+				})
+			}
+		}
+	}
+}
+
 func TestGetPod_CrashLoopKeepsOOMKilledTermination(t *testing.T) {
 	t.Parallel()
 

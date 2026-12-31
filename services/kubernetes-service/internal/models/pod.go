@@ -8,6 +8,8 @@ type Pod struct {
 	Phase          string            `json:"phase"`
 	Status         string            `json:"status"`
 	Health         string            `json:"health"`
+	Reason         string            `json:"reason,omitempty"`
+	Message        string            `json:"message,omitempty"`
 	NodeName       string            `json:"node_name"`
 	RestartCount   int32             `json:"restart_count"`
 	Containers     []PodContainer    `json:"containers"`

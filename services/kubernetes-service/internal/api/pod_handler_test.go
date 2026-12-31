@@ -240,6 +240,49 @@ func TestPodEndpointReturnsNormalisedPod(t *testing.T) {
 	}
 }
 
+func TestPodEndpointsSerialisePodReasonAndMessage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		fields string
+	}{
+		{"reason and message", `"reason": "Evicted", "message": "The node was low on resource: memory.",`},
+		{"reason only", `"reason": "DeadlineExceeded",`},
+		{"message only", `"message": "The node was low on resource: memory.",`},
+		{"ordinary pod omits both", ""},
+	}
+
+	for _, tc := range tests {
+		wantPod := strings.Replace(podJSON, "{", "{"+tc.fields, 1)
+
+		// Decoding the wire format checks the JSON names in both directions.
+		var pod models.Pod
+		if err := json.Unmarshal([]byte(wantPod), &pod); err != nil {
+			t.Fatalf("failed to decode pod: %v", err)
+		}
+
+		t.Run("list/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := servePods(&stubPodService{listResp: models.ListResponse[models.Pod]{
+				Items:     []models.Pod{pod},
+				Limit:     50,
+				ClusterID: "kind-local",
+			}}, http.MethodGet, podsPath)
+
+			assertJSONBody(t, rec, `{"items": [`+wantPod+`], "limit": 50, "cluster_id": "kind-local"}`)
+		})
+		t.Run("detail/"+tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := servePods(&stubPodService{pod: pod}, http.MethodGet, podPath)
+
+			assertJSONBody(t, rec, wantPod)
+		})
+	}
+}
+
 func TestPodEndpointAcceptsSubdomainName(t *testing.T) {
 	t.Parallel()
 

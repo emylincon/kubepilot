@@ -172,7 +172,7 @@ sequenceDiagram
   API->>Res: ListPods(query, status)
   Res->>Cache: List pods by namespace and label selector
   Cache-->>Res: Matching pods
-  Res->>Res: Normalise, redact and truncate container messages, and classify health
+  Res->>Res: Normalise, redact and truncate pod and container messages, and classify health
   Res->>Res: Filter by status, sort by namespace and name, and paginate
   Res-->>API: Page of pods
   API-->>Client: 200 items, limit, next_cursor, cluster_id
@@ -182,7 +182,7 @@ sequenceDiagram
   Res->>Cache: Get pod by namespace and name
   alt Pod is in the cache
     Cache-->>Res: Pod
-    Res->>Res: Normalise, redact and truncate container messages, and classify health
+    Res->>Res: Normalise, redact and truncate pod and container messages, and classify health
     Res-->>API: Pod
     API-->>Client: 200 pod
   else Pod is not in the cache
@@ -193,9 +193,11 @@ sequenceDiagram
 ```
 
 Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend does not call them
-yet. See [Pods](../development/kubernetes-service.md#pods) for the classification rules, and
+yet. See [Pods](../development/kubernetes-service.md#pods) for the classification rules,
+[Pod reason and message](../development/kubernetes-service.md#pod-reason-and-message) for the source
+of the pod-level fields, and
 [Container message redaction](../development/kubernetes-service.md#container-message-redaction) for
-how container messages are sanitised.
+how pod and container messages are sanitised.
 
 ### Container log retrieval
 
