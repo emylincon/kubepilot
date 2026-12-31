@@ -2,8 +2,9 @@
 
 The React application in `frontend/` owns presentation, user interaction and the approval UI (see
 [ADR 0001](../decisions/0001-service-boundaries.md)). It is currently a scaffold: a dark-first
-layout shell with placeholder navigation. It makes no API calls, and the cluster, namespace and
-"Disconnected" values in the top bar are static placeholders.
+layout shell with placeholder navigation. A typed Kubernetes API client and shared state components
+exist, but no view uses them yet, so the running application makes no API calls. The cluster,
+namespace and "Disconnected" values in the top bar are static placeholders.
 
 ## Prerequisites
 
@@ -42,6 +43,10 @@ npm --prefix frontend run preview
 | `src/main.tsx`                        | Mounts the application                                |
 | `src/App.tsx`                         | Holds the active section and renders its placeholder  |
 | `src/components/layout/AppLayout.tsx` | Top bar, primary navigation and main content region   |
+| `src/components/common/`              | Shared loading, empty, error and status components    |
+| `src/services/apiClient.ts`           | HTTP client: timeout, cancellation and `ApiError`     |
+| `src/services/kubernetesService.ts`   | One typed function per Kubernetes service endpoint    |
+| `src/types/kubernetes.ts`             | Types matching the Kubernetes service OpenAPI file    |
 | `src/index.css`                       | Loads Tailwind CSS and sets the dark colour scheme    |
 | `src/test/setup.ts`                   | Adds DOM matchers and cleans up after each test       |
 | `vite.config.ts`                      | Configures the React and Tailwind plugins, and Vitest |
@@ -62,8 +67,49 @@ build of the frontend and the API together at `http://localhost:3000`; see
 `make dev` to pick up source changes.
 
 The Vite server started by `make dev-frontend` has no development proxy configured, so `/api/v1`
-requests to it do not reach the services. When API calls are added, keep them in `src/services/`,
-use relative `/api/v1` URLs and do not call either service's port directly.
+requests to it do not reach the services. Keep all HTTP calls in `src/services/`, use relative
+`/api/v1` URLs and do not call either service's port directly.
+
+### Kubernetes API client
+
+Call the functions in `src/services/kubernetesService.ts` rather than `fetch`. Each accepts optional
+`RequestOptions`: `signal` to cancel the request, `timeoutMs` (15 seconds by default) and
+`requestId`, which is sent as `X-Request-ID`.
+
+```ts
+const page = await listPods({ namespace: 'payments', limit: 50 }, { signal: controller.signal });
+```
+
+List functions, except `listClusters`, return one page. To get the next page, pass `next_cursor`
+back as `cursor` until it is absent.
+
+Failed requests throw an `ApiError` with `status`, `code`, `message` and, for structured API errors,
+`requestId`. Use `isApiError` to narrow a caught value. API errors keep the `code` from the
+[OpenAPI specification](../../contracts/openapi/kubernetes-service.yaml); the client adds these:
+
+| Code               | `status`    | Cause                                                     |
+| ------------------ | ----------- | --------------------------------------------------------- |
+| `http_error`       | HTTP status | Error response without the structured error format        |
+| `invalid_response` | HTTP status | Successful response with a body that is not valid JSON    |
+| `timeout`          | 0           | No complete response within `timeoutMs`                   |
+| `aborted`          | 0           | The caller's `signal` was aborted; usually safe to ignore |
+| `network_error`    | 0           | The server could not be reached                           |
+
+The client does not retry requests or check successful responses against the types at runtime. The
+types are maintained by hand, so update `src/types/kubernetes.ts` in the same change as the OpenAPI
+specification.
+
+## Shared state components
+
+Use the components in `src/components/common/` so that every data view handles its states
+consistently:
+
+| Component      | Use for                                                                           |
+| -------------- | --------------------------------------------------------------------------------- |
+| `LoadingState` | A pending request; announced politely to screen readers                           |
+| `EmptyState`   | A successful request with no results; accepts an optional action                  |
+| `ErrorState`   | A failed request; announced as an alert, with optional code, request ID and retry |
+| `StatusBadge`  | `healthy`, `degraded`, `unhealthy` or `unknown` health; always shows a text label |
 
 ## Test and validate
 

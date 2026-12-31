@@ -8,9 +8,9 @@ node, pod and deployment health, including failures such as `CrashLoopBackOff` a
 reports deployment rollout history, service endpoints and a workload health summary. It retrieves
 bounded container logs on demand, including those of a previous container instance, and lists recent
 Kubernetes events with filters for the affected object and event type. The Python AI service is a
-scaffold that provides health endpoints only. The React frontend is a layout shell that makes no API
-calls yet. Docker Compose defines all three with PostgreSQL behind a reverse proxy. See the
-[project plan](plans/project.md).
+scaffold that provides health endpoints only. The React frontend is a layout shell with a typed
+Kubernetes API client that no view uses yet. Docker Compose defines all three with PostgreSQL behind
+a reverse proxy. See the [project plan](plans/project.md).
 
 ## Architecture
 

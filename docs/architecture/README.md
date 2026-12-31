@@ -12,9 +12,9 @@ independently deployable application components behind a thin Nginx reverse prox
 > `GET /api/v1/services/{namespace}/{name}/endpoints`, `GET /api/v1/workloads/health`, and
 > `GET /api/v1/events`. It caches Pods, Deployments, Nodes, and Events through informers. The Python
 > AI service is a scaffold that implements health and readiness only. The React frontend is a layout
-> shell that makes no API calls. PostgreSQL (`pgvector`) runs in Docker Compose, but
-> `database/migrations/` does not exist yet and no service connects to PostgreSQL, Prometheus, Loki,
-> or an LLM provider.
+> shell with a typed Kubernetes API client that no view uses yet, so it makes no API calls.
+> PostgreSQL (`pgvector`) runs in Docker Compose, but `database/migrations/` does not exist yet and
+> no service connects to PostgreSQL, Prometheus, Loki, or an LLM provider.
 
 ## Documents in this section
 
