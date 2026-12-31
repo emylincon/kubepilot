@@ -465,7 +465,7 @@ func TestPodService_ExposesPodReasonAndMessage(t *testing.T) {
 			unschedulable, schedulerMessage, "unhealthy", "Pending",
 		},
 		{
-			"unschedulable without a message",
+			"scheduling gated without a message",
 			withPodScheduled(pending(), corev1.ConditionFalse, "SchedulingGated", ""),
 			"SchedulingGated", "", "unhealthy", "Pending",
 		},
@@ -488,7 +488,6 @@ func TestPodService_ExposesPodReasonAndMessage(t *testing.T) {
 				corev1.ConditionFalse, unschedulable, schedulerMessage),
 			"", evictedMessage, "unhealthy", "Pending",
 		},
-
 		{
 			"pending and scheduled",
 			withPodScheduled(pending(), corev1.ConditionTrue, "Scheduled", "assigned to worker"),

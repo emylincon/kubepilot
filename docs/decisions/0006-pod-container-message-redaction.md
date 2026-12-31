@@ -23,6 +23,11 @@ Pattern-redact and truncate container `state_message` and `termination.message` 
 normalisation in `services/kubernetes-service/internal/resources/`, applied consistently to both
 `GET /api/v1/pods` and `GET /api/v1/pods/{namespace}/{name}` for regular and init containers:
 
+> **Extended (2026-12-31, [#44](https://github.com/emylincon/kubepilot/issues/44)):** The same
+> redaction and truncation pipeline applies to the pod-level `message` field populated from
+> Kubernetes pod status (`status.message`) or the `PodScheduled` condition (`status=False`) on
+> `Pending` pods.
+
 1. **Pattern redaction first:** Replace secret-like values with `[REDACTED]` before truncating so
    secrets near the length boundary are not split and missed. Patterns cover PEM/PGP private key
    blocks (closed, unclosed, and headless), HTTP `Authorization` / `Bearer` / `Basic` credentials,
