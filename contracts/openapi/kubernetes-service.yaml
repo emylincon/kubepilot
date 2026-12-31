@@ -418,8 +418,10 @@ paths:
           $ref: '#/components/responses/KubernetesForbidden'
         '404':
           description: >-
-            The pod (`pod_not_found`), container (`container_not_found`), or previous terminated
-            container logs (`previous_logs_unavailable`) could not be found.
+            The pod (`pod_not_found`, including a pod deleted after the cache lookup), container
+            (`container_not_found`), or previous terminated container logs
+            (`previous_logs_unavailable`) could not be found, or Kubernetes returned not found
+            for another reason (`kubernetes_not_found`).
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestID'
@@ -432,7 +434,8 @@ paths:
         '409':
           description: >-
             Current logs were requested for a container that has not started yet
-            (`container_not_started`, for example `ContainerCreating` or `ImagePullBackOff`).
+            (`container_not_started`, for example `ContainerCreating`, `ImagePullBackOff`, or
+            `PodInitializing`).
           headers:
             X-Request-ID:
               $ref: '#/components/headers/RequestID'

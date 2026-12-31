@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -461,7 +462,7 @@ func TestGetPodLogs_ClassifiesFetchErrors(t *testing.T) {
 	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
 
 	pods := schema.GroupResource{Resource: "pods"}
-	// These messages match the responses confirmed on Kind v1.37.0.
+	// creating, pullFailed and noPrevious match responses confirmed on Kind v1.37.0.
 	creating := apierrors.NewBadRequest(`container "app" in pod "api" is waiting to start: ContainerCreating`)
 	pullFailed := apierrors.NewBadRequest(
 		`container "app" in pod "api" is waiting to start: trying and failing to pull image`,
@@ -469,6 +470,14 @@ func TestGetPodLogs_ClassifiesFetchErrors(t *testing.T) {
 	noPrevious := apierrors.NewBadRequest(`previous terminated container "app" in pod "api" not found`)
 	unrelated := apierrors.NewBadRequest("invalid log options")
 	notFound := apierrors.NewNotFound(pods, "api")
+	nodeNotFound := apierrors.NewNotFound(schema.GroupResource{Resource: "nodes"}, "node-1")
+	relayedNotFound := apierrors.NewGenericServerResponse(
+		http.StatusNotFound, "", schema.GroupResource{Resource: "pods/log"}, "api",
+		`pod "api" does not exist`, 0, false,
+	)
+	unstructuredNotFound := apierrors.NewGenericServerResponse(
+		http.StatusNotFound, "get", pods, "api", "404 page not found", 0, true,
+	)
 	forbidden := apierrors.NewForbidden(pods, "api", errors.New("denied"))
 
 	tests := []struct {
@@ -498,6 +507,12 @@ func TestGetPodLogs_ClassifiesFetchErrors(t *testing.T) {
 			resources.ErrContainerNotStarted,
 		},
 		{"current with only other containers waiting", podWithContainerStates(running, waiting, waiting), "app", false, unrelated, nil},
+		{"current with unrelated bad request while waiting", podInState(waiting), "app", false, unrelated, nil},
+		{"current with waiting message while running", podInState(running), "app", false, creating, resources.ErrContainerNotStarted},
+		{"current with waiting message and no status", podWithContainers("app"), "app", false, creating, resources.ErrContainerNotStarted},
+		{"current with node not found", podInState(running), "app", false, nodeNotFound, nil},
+		{"current with relayed kubelet not found", podInState(running), "app", false, relayedNotFound, nil},
+		{"current with unstructured not found", podInState(running), "app", false, unstructuredNotFound, nil},
 		{"current with bad request while running", podInState(running), "app", false, unrelated, nil},
 		{"current with bad request and no status", podWithContainers("app"), "app", false, unrelated, nil},
 		{"current with not found", podInState(running), "app", false, notFound, resources.ErrPodNotFound},
@@ -508,6 +523,10 @@ func TestGetPodLogs_ClassifiesFetchErrors(t *testing.T) {
 		{"previous with no previous container while waiting", podInState(waiting), "app", true, noPrevious, resources.ErrPreviousLogsUnavailable},
 		{"previous with unrelated bad request", podInState(running), "app", true, unrelated, nil},
 		{"previous with unrelated bad request while waiting", podInState(waiting), "app", true, unrelated, nil},
+		{"previous with waiting message while waiting", podInState(waiting), "app", true, creating, nil},
+		{"previous with node not found", podInState(running), "app", true, nodeNotFound, nil},
+		{"previous with relayed kubelet not found", podInState(running), "app", true, relayedNotFound, nil},
+		{"previous with unstructured not found", podInState(running), "app", true, unstructuredNotFound, nil},
 		{"previous with not found", podInState(running), "app", true, notFound, resources.ErrPodNotFound},
 		{"previous with forbidden", podInState(running), "app", true, forbidden, nil},
 	}

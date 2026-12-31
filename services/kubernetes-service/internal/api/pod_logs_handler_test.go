@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/api"
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
@@ -243,6 +244,10 @@ func TestPodLogsEndpointMapsServiceErrors(t *testing.T) {
 		},
 		{"container not started", resources.ErrContainerNotStarted, http.StatusConflict, "container_not_started"},
 		{"bad request", apierrors.NewBadRequest(sensitiveText), http.StatusBadGateway, "kubernetes_error"},
+		{
+			"node not found", apierrors.NewNotFound(schema.GroupResource{Resource: "nodes"}, "node-1"),
+			http.StatusNotFound, "kubernetes_not_found",
+		},
 	}
 	tests = append(tests, upstreamErrors...)
 
