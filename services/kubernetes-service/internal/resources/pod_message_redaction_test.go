@@ -192,12 +192,33 @@ func TestGetPod_RedactsSecretPatterns(t *testing.T) {
 		{
 			"Go http.Header Authorization map",
 			`map[Authorization:[Bearer opaqueSECRET123] Host:[example.com]]`,
-			[]string{"opaqueSECRET123"}, []string{"Authorization:", "Host:[example.com]"},
+			[]string{"opaqueSECRET123"}, []string{"Authorization:[Bearer " + redacted, "Host:[example.com]"},
 		},
 		{
 			"quoted Authorization Bearer",
 			`Authorization: "Bearer opaqueSECRET123"`,
-			[]string{"opaqueSECRET123"}, []string{"Authorization:"},
+			[]string{"opaqueSECRET123"}, []string{`Authorization: "Bearer ` + redacted},
+		},
+		{
+			"Authorization assignment",
+			"authorization=Bearer opaqueSECRET123 failed",
+			[]string{"opaqueSECRET123"}, []string{"authorization=Bearer " + redacted + " failed"},
+		},
+		{
+			"Authorization header after registry server message",
+			"authorization: server message: Authorization: ApiKey opaqueSECRET123",
+			[]string{"opaqueSECRET123"}, []string{"authorization: server message: Authorization: " + redacted},
+		},
+		{
+			"URL credentials before an image digest",
+			"pull https://bob:swordfish@registry.example.com/app@sha256:0123456789abcdef failed",
+			[]string{"bob", "swordfish"},
+			[]string{"https://" + redacted + "@registry.example.com/app@sha256:0123456789abcdef failed"},
+		},
+		{
+			"URL credentials for a host named like a digest",
+			"dial https://bob:swordfish@sha256:5000 failed",
+			[]string{"bob", "swordfish"}, []string{"https://" + redacted + "@sha256:5000 failed"},
 		},
 		{
 			"Authorization unknown scheme",
@@ -271,6 +292,8 @@ func TestGetPod_RedactsProviderTokens(t *testing.T) {
 
 	tests := []struct{ name, token string }{
 		{"AWS access key ID", "AKIA" + "FAKE0123456789AB"},
+		{"AWS temporary access key ID", "ASIA" + "FAKE0123456789AB"},
+		{"GitLab personal token", "glpat" + "-" + fakeTokenBody},
 		{"GitHub personal token", fakeGitHubPAT},
 		{"GitHub OAuth token", "gho" + "_" + fakeTokenBody},
 		{"GitHub user token", "ghu" + "_" + fakeTokenBody},
@@ -459,10 +482,175 @@ func TestGetPod_RedactsQuotedAndPrefixedKeyValues(t *testing.T) {
 	}
 }
 
+// TestGetPod_RedactsEveryAssignmentForm checks that no part of a value survives any supported
+// combination of key, operator and quoting.
+func TestGetPod_RedactsEveryAssignmentForm(t *testing.T) {
+	t.Parallel()
+
+	keys := []string{
+		"password", "DB_PASS", "sessionToken", "x-api-key", "spring.datasource.password",
+		"--password", "-token",
+	}
+	keyQuotes := []string{"", `"`, `'`, `\"`}
+	operators := []string{"=", ":", ": ", " = ", "=>", " => ", ":=", " := ", " == "}
+	values := []string{
+		`"LEAK one LEAK"`,
+		`'LEAK one LEAK'`,
+		`\"LEAK one LEAK\"`,
+		`"LEAK\" one LEAK"`,
+		`\"LEAK\\\" one LEAK\"`,
+		`"LEAK one LEAK`,
+		`"LEAK one LEAK\`,
+		`\"LEAK one LEAK`,
+		`\"LEAK one LEAK\`,
+		`["LEAK", "LEAK"]`,
+		`["a]b", "LEAK"]`,
+		`'it''LEAK'`,
+		`LEAK`,
+	}
+
+	for _, key := range keys {
+		for _, quote := range keyQuotes {
+			for _, operator := range operators {
+				for _, value := range values {
+					message := "before " + quote + key + quote + operator + value
+					got := normalisedMessage(t, message)
+					if strings.Contains(got, "LEAK") || !strings.Contains(got, redacted) {
+						t.Errorf("message %q: expected the value to be redacted, got %q", message, got)
+					}
+					if !strings.HasPrefix(got, "before "+quote+key+quote) {
+						t.Errorf("message %q: expected the key to be kept, got %q", message, got)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestGetPod_RedactsValuesNearOtherKeys covers a sensitive key or flag whose apparent value is
+// itself another sensitive key.
+func TestGetPod_RedactsValuesNearOtherKeys(t *testing.T) {
+	t.Parallel()
+
+	messages := []string{
+		"secret:\n  password: LEAK",
+		"secret:\n  user: bob\n  password: LEAK",
+		"password=\ntoken: LEAK",
+		"invalid secret: password: LEAK",
+		`{"secret": {"password": "LEAK"}}`,
+		`{"secret":{"password":"one LEAK"}}`,
+		`{"secret":{"token":{"password":"one LEAK"}}}`,
+		`{\"secret\":{\"password\":\"one LEAK\"}}`,
+		`{"secret":{"Authorization":"Basic LEAK"}}`,
+		`password="token=abc LEAK"`,
+		"password=LEAKtoken== exit 1",
+		"unknown flag: --token\nDB_PASSWORD: LEAK",
+		"--token password = LEAK",
+		`["--password=one LEAK"]`,
+		`['--password=one LEAK']`,
+		`["--password=it's LEAK"]`,
+		"{token: [a, b],password: LEAK}",
+		"password=" + "AKIA" + "FAKE0123456789AB,LEAK",
+		`["--password="one LEAK""]`,
+		"Authorization: Token abc, nonce=LEAK",
+	}
+
+	for _, message := range messages {
+		t.Run(message, func(t *testing.T) {
+			t.Parallel()
+			assertRedacted(t, normalisedMessage(t, message), []string{"LEAK"}, nil)
+		})
+	}
+}
+
+func TestGetPod_StopsRedactingAtClosingQuote(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, message, want string }{
+		{
+			"escaped JSON with nested escaped quote",
+			`{\"password\":\"left\\\"right side\",\"code\":1}`,
+			`{\"password\":\"` + redacted + `\",\"code\":1}`,
+		},
+		{
+			"escaped JSON value ending in a backslash",
+			`{\"password\":\"left\\\\\",\"code\":1}`,
+			`{\"password\":\"` + redacted + `\",\"code\":1}`,
+		},
+		{
+			"Ruby hash",
+			`{"password"=>"left right", "code"=>1}`,
+			`{"password"=>"` + redacted + `", "code"=>1}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := normalisedMessage(t, tc.message); got != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
+func TestGetPod_RedactsCommandLineFlags(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct{ name, message, want string }{
+		{"bare", "run --password hunter2 --verbose", "run --password " + redacted + " --verbose"},
+		{"quoted", `run --password "correct horse" -v`, `run --password "` + redacted + `" -v`},
+		{"single dash", "run -token hunter2 -v", "run -token " + redacted + " -v"},
+		{"prefixed", "run --db-password hunter2 -v", "run --db-password " + redacted + " -v"},
+		{"consecutive", "--password one1 --token two2", "--password " + redacted + " --token " + redacted},
+		{"flag without a value before another", "--token --password hunter2", "--token --password " + redacted},
+		{
+			"argument list",
+			`args ["--password", "correct horse", "--verbose"]`,
+			`args ["--password", "` + redacted + `", "--verbose"]`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := normalisedMessage(t, tc.message); got != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestGetPod_PreservesDiagnosticMessages(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct{ name, message string }{
+		{
+			"registry authorization failure",
+			"pull access denied, repository does not exist or may require authorization: " +
+				"server message: insufficient_scope: authorization failed",
+		},
+		{"registry token timeout", "failed to fetch oauth token: context deadline exceeded"},
+		{"invalid basic credentials", "invalid basic credentials"},
+		{"image digest", "failed to pull https://registry.example.com/app@sha256:0123456789abcdef"},
+		{"URL and email in JSON", `{"url":"https://api.example.com","email":"me@example.com"}`},
+		{
+			"registry invalid token",
+			"may require authorization: server message: invalid_token: authorization failed",
+		},
+		{"registry token EOF", "failed to fetch oauth token: EOF"},
+		{"registry token dial error", "failed to fetch oauth token: dial tcp 10.0.0.1:443: i/o timeout"},
+		{"required flag", "error: --password is required"},
+		{"flag that must be set", "error: --token must be set"},
+		{"alternative flags", "either --token or --token-file must be set"},
+		{"flag described as a flag", "error: --password flag is required"},
+		{"flag before usage text", "unknown flag: --token\nUsage: app"},
+		{"flag that is not set", "error: --password not set"},
+		{"flag that cannot be empty", "error: --token cannot be empty"},
+		{"flag that requires a value", "flag --token requires a value"},
+		{"flag help text", "--token string   API token"},
+		{"flag reading from standard input", "use --password-stdin instead"},
+		{"flag naming a file", "cannot open --token-file /var/run/token"},
 		{"empty", ""},
 		{"crash loop", "back-off 5m0s restarting failed container"},
 		{"crash loop with identifiers", "back-off 5m0s restarting failed container=app pod=api-7d9f_payments(0b6f6c1e)"},

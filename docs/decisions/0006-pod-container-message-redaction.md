@@ -27,7 +27,7 @@ normalisation in `services/kubernetes-service/internal/resources/`, applied cons
    secrets near the length boundary are not split and missed. Patterns cover PEM/PGP private key
    blocks (closed, unclosed, and headless), HTTP `Authorization` / `Bearer` / `Basic` credentials,
    JWTs, URL-embedded userinfo, well-known provider token prefixes, and sensitive key-value pairs
-   (in `key=value`, `key: value`, and quoted/escaped JSON forms), with a small allowlist of
+   (in assignments, quoted/escaped JSON, and command-line flags), with a small allowlist of
    diagnostic words so standard Kubernetes and registry errors stay readable. See
    [Container message redaction](../development/kubernetes-service.md#container-message-redaction)
    for the full pattern table.
