@@ -1355,6 +1355,9 @@ components:
           example: OOMKilled
         message:
           type: string
+          description: >-
+            Termination message reported by Kubernetes. Secret-like values are replaced with
+            [REDACTED] and messages longer than 512 bytes are truncated with "... [truncated]".
           example: Container exceeded memory limit
         finished_at:
           type: string
@@ -1387,6 +1390,10 @@ components:
           example: CrashLoopBackOff
         state_message:
           type: string
+          description: >-
+            Human-readable container state message reported by Kubernetes. Secret-like values are
+            replaced with [REDACTED] and messages longer than 512 bytes are truncated with
+            "... [truncated]".
           example: back-off 5m0s restarting failed container
         termination:
           $ref: '#/components/schemas/ContainerTermination'

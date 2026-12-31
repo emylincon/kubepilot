@@ -30,8 +30,9 @@ Related references:
   [ADR 0001](../decisions/0001-service-boundaries.md),
   [ADR 0002](../decisions/0002-thin-reverse-proxy-and-sse.md),
   [ADR 0003](../decisions/0003-single-owner-database-tables.md),
-  [ADR 0004](../decisions/0004-nginx-reverse-proxy-and-routing.md), and
-  [ADR 0005](../decisions/0005-resource-pagination-and-filtering.md))
+  [ADR 0004](../decisions/0004-nginx-reverse-proxy-and-routing.md),
+  [ADR 0005](../decisions/0005-resource-pagination-and-filtering.md), and
+  [ADR 0006](../decisions/0006-pod-container-message-redaction.md))
 - [Kubernetes service OpenAPI specification](../../contracts/openapi/kubernetes-service.yaml)
 - [AI service OpenAPI specification](../../contracts/openapi/ai-service.yaml)
 - [Local stack development](../development/local-stack.md)

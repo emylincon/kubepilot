@@ -222,12 +222,12 @@ func extractContainerState(
 	case st.State.Waiting != nil:
 		state = containerStateWaiting
 		reason = st.State.Waiting.Reason
-		message = st.State.Waiting.Message
+		message = sanitiseContainerMessage(st.State.Waiting.Message)
 	case st.State.Terminated != nil:
 		state = containerStateTerminated
 		reason = st.State.Terminated.Reason
-		message = st.State.Terminated.Message
 		termination = normaliseTermination(st.State.Terminated)
+		message = termination.Message
 	default:
 		state = containerStateUnknown
 	}
@@ -251,7 +251,7 @@ func normaliseTermination(t *corev1.ContainerStateTerminated) *models.ContainerT
 	return &models.ContainerTermination{
 		ExitCode:   t.ExitCode,
 		Reason:     t.Reason,
-		Message:    t.Message,
+		Message:    sanitiseContainerMessage(t.Message),
 		FinishedAt: finishedAt,
 	}
 }

@@ -85,9 +85,12 @@ of them reads Secrets. `infrastructure/local/manifests/rbac.yaml` grants a dedic
 exactly these permissions (see
 [RBAC manifests](../development/kubernetes-service.md#rbac-manifests)).
 
-Pod responses include container state and termination messages as Kubernetes reports them, without
-redaction. A workload can write its own termination message, and Kubernetes can fill it from the end
-of the container log, so treat these fields as untrusted and potentially sensitive. Pod responses do
+Pod responses include container state and termination messages. A workload can write its own
+termination message, and Kubernetes can fill it from the end of the container log. The Kubernetes
+service therefore replaces secret-like values in these messages with `[REDACTED]`, then limits each
+message to 512 bytes, before returning them from the pod list and detail endpoints
+([ADR 0006](../decisions/0006-pod-container-message-redaction.md)). Pattern matching cannot detect
+every secret, so still treat these fields as untrusted and potentially sensitive. Pod responses do
 not include environment variables, volumes, or annotations.
 
 Container log responses return what the workload wrote, limited in size but without redaction. An
@@ -122,7 +125,9 @@ them yet:
 - **No Secret values:** The Kubernetes service must not retrieve or expose Secret values through
   APIs, logs, or AI tools.
 - **External LLM redaction:** Sensitive infrastructure data must be redacted before being sent to an
-  external LLM provider (such as OpenAI).
+  external LLM provider (such as OpenAI). From Phase 3, `ai-service` must apply this to all
+  untrusted input, including container logs, events, and pod container messages that the Kubernetes
+  service has already redacted.
 - **Approval separation:** The AI service proposes remediations through the Go API, but cannot write
   approval state or execute cluster changes.
 
