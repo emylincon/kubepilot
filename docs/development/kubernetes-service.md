@@ -641,7 +641,7 @@ KUBERNETES_CONTEXT=kind-kubepilot make -C services/kubernetes-service test-integ
 To call Go directly, run this from `services/kubernetes-service/`:
 
 ```bash
-KUBERNETES_CONTEXT=kind-kubepilot go test -tags=integration -race -v -count=1 -timeout=5m ./tests/...
+KUBERNETES_CONTEXT=kind-kubepilot go test -tags=integration -race -v -count=1 -timeout=10m ./tests/...
 ```
 
 `-count=1` disables Go's test cache so every run contacts the live cluster and reloads
@@ -657,8 +657,8 @@ before changing anything unless both of these are true:
 
 **Changes to the cluster:** you do not need to apply the RBAC manifest first. The tests apply it,
 replace any conflicting values and leave it installed. Workloads run in a temporary `kubepilot-it-*`
-namespace, which is deleted when the tests finish. If a run is interrupted or reaches the
-five-minute timeout, that namespace can remain. Find it, then delete it by name:
+namespace, which is deleted when the tests finish. If a run is interrupted or reaches the ten-minute
+timeout, that namespace can remain. Find it, then delete it by name:
 
 ```bash
 kubectl --context kind-kubepilot get namespaces
