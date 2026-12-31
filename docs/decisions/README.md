@@ -20,11 +20,12 @@ Add or update an ADR whenever a change affects:
 
 ## Index
 
-| ID   | Title                                                                                                      | Status   | Date       |
-| ---- | ---------------------------------------------------------------------------------------------------------- | -------- | ---------- |
-| 0000 | [ADR Template](0000-template.md)                                                                           | Template | 2026-12-24 |
-| 0001 | [Separate Frontend, Kubernetes and AI Services](0001-service-boundaries.md)                                | Accepted | 2026-12-24 |
-| 0002 | [Use a Thin Reverse Proxy and Server-Sent Events](0002-thin-reverse-proxy-and-sse.md)                      | Accepted | 2026-12-24 |
-| 0003 | [Give Each Database Table a Single Owning Service](0003-single-owner-database-tables.md)                   | Accepted | 2026-12-24 |
-| 0004 | [Use Nginx as the Thin Reverse Proxy with Resource-Based Routing](0004-nginx-reverse-proxy-and-routing.md) | Accepted | 2026-12-26 |
-| 0005 | [Resource Pagination Envelope and Opaque Offset Cursor](0005-resource-pagination-and-filtering.md)         | Accepted | 2026-12-27 |
+| ID   | Title                                                                                                           | Status   | Date       |
+| ---- | --------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| 0000 | [ADR Template](0000-template.md)                                                                                | Template | 2026-12-24 |
+| 0001 | [Separate Frontend, Kubernetes and AI Services](0001-service-boundaries.md)                                     | Accepted | 2026-12-24 |
+| 0002 | [Use a Thin Reverse Proxy and Server-Sent Events](0002-thin-reverse-proxy-and-sse.md)                           | Accepted | 2026-12-24 |
+| 0003 | [Give Each Database Table a Single Owning Service](0003-single-owner-database-tables.md)                        | Accepted | 2026-12-24 |
+| 0004 | [Use Nginx as the Thin Reverse Proxy with Resource-Based Routing](0004-nginx-reverse-proxy-and-routing.md)      | Accepted | 2026-12-26 |
+| 0005 | [Resource Pagination Envelope and Opaque Offset Cursor](0005-resource-pagination-and-filtering.md)              | Accepted | 2026-12-27 |
+| 0006 | [Redact and Truncate Pod Container Messages in the Kubernetes Service](0006-pod-container-message-redaction.md) | Accepted | 2026-12-31 |

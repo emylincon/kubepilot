@@ -309,6 +309,37 @@ Keep these cases in mind when you read the results:
 `restart_count` on a pod is the total for its containers and init containers. `node_name` is empty
 until the pod is scheduled, and an unset CPU or memory request or limit is an empty string.
 
+#### Container message redaction
+
+`state_message` and `termination.message` can contain workload output, so the service sanitises them
+for regular and init containers in both endpoints. The rules are in
+`internal/resources/pod_message_redaction.go`, and
+[ADR 0006](../decisions/0006-pod-container-message-redaction.md) explains the decision.
+
+1. **Redaction:** secret-like values are replaced with `[REDACTED]`. The surrounding text, such as a
+   key name or URL host, is kept.
+2. **Truncation:** a message that is still longer than 512 bytes is cut at a valid UTF-8 boundary
+   and ends with `... [truncated]`. The 512-byte limit includes that suffix.
+
+| Redacted value       | Matches                                                                                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PEM / PGP keys       | Closed private key blocks, unclosed blocks from `BEGIN` to end, and headless blocks from start to `END`                                                            |
+| HTTP credentials     | `Authorization:` header values (`Bearer`, `Basic`, `Token`, or bare) and standalone `Bearer`/`Basic` values of at least 8 characters                               |
+| JWTs                 | Three-part tokens whose first two parts start with `eyJ`                                                                                                           |
+| URL credentials      | Userinfo (`user:password`, `:password`, or `token`) before the `@` in a URL                                                                                        |
+| Provider tokens      | AWS access key IDs, GitHub tokens, `sk-` API keys and Slack `xox` tokens                                                                                           |
+| Sensitive key-values | Values of keys such as `password`, `secret`, `secret_key`, `secret_access_key`, `token`, `api_key`, `client_secret`, `private_key`, `passphrase` and `account_key` |
+
+Key names are case-insensitive and support prefixed, hyphenated and camelCase forms (such as
+`db_password`, `PGPASSWORD`, `AWS_SECRET_ACCESS_KEY`, `x-api-key` and `dbPassword`) across
+`key=value`, `key: value`, and quoted/escaped JSON forms. A small allowlist of common diagnostic
+words (such as `authentication`, `unexpected`, `denied` and `Get`) is preserved after standalone
+`Basic`/`Bearer` or colon-separated `token:`/`secret:`/`password:` so ordinary Kubernetes and
+registry error messages remain readable. Redaction is best-effort: other key names and secret
+formats are not detected, so treat these messages as untrusted. To see text that was truncated, read
+the [container logs](#container-logs) if the workload also logged it. Container logs and
+[events](#events) are not redacted.
+
 ### Container logs
 
 `/api/v1/pods/{namespace}/{name}/logs` returns a log excerpt for one container as JSON. It does not
