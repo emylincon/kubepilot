@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	corev1listers "k8s.io/client-go/listers/core/v1"
 
 	"github.com/emylincon/kubepilot/services/kubernetes-service/internal/models"
@@ -28,6 +30,17 @@ const (
 	// MaxLogSinceSeconds is the maximum relative duration allowed for since_seconds (1 year).
 	// Bounding it prevents nanosecond time.Duration overflow in kubelet.
 	MaxLogSinceSeconds = 365 * 24 * 60 * 60
+
+	// previousLogsUnavailableMessage is the kubelet/API-server 400 message fragment returned
+	// when previous=true is requested for a container with no previous terminated instance.
+	// Kubernetes does not expose a structured reason for this case (confirmed on Kind v1.37.0).
+	previousLogsUnavailableMessage = "previous terminated container"
+
+	// containerWaitingMessage is the kubelet/API-server 400 message fragment returned
+	// when current logs are requested for a container that is waiting to start.
+	// Kubernetes does not expose a structured reason for this case (confirmed on Kind
+	// v1.37.0 for ContainerCreating, ImagePullBackOff and PodInitializing responses).
+	containerWaitingMessage = "is waiting to start"
 )
 
 var (
@@ -35,6 +48,8 @@ var (
 	ErrContainerRequired = errors.New("container name is required")
 	// ErrContainerNotFound is returned when the requested container does not exist on the pod.
 	ErrContainerNotFound = errors.New("container not found")
+	// ErrContainerNotStarted is returned when current logs are requested for a container that is waiting to start.
+	ErrContainerNotStarted = errors.New("container has not started")
 	// ErrPreviousLogsUnavailable is returned when previous=true is requested but no previous container logs exist.
 	ErrPreviousLogsUnavailable = errors.New("previous container logs unavailable")
 )
@@ -121,10 +136,7 @@ func (s *PodLogsService) GetPodLogs(
 
 	stream, err := s.fetcher.GetLogs(ctx, namespace, name, logOpts)
 	if err != nil {
-		if query.Previous && (apierrors.IsBadRequest(err) || apierrors.IsNotFound(err)) {
-			return models.PodLogs{}, fmt.Errorf("get pod logs %s/%s: %w", namespace, name, ErrPreviousLogsUnavailable)
-		}
-		return models.PodLogs{}, fmt.Errorf("get pod logs %s/%s: %w", namespace, name, err)
+		return models.PodLogs{}, fmt.Errorf("get pod logs %s/%s: %w", namespace, name, classifyLogFetchError(query.Previous, err))
 	}
 	defer func() {
 		_ = stream.Close()
@@ -222,4 +234,45 @@ func resolvePodContainer(pod *corev1.Pod, requested string) (string, error) {
 		}
 	}
 	return "", ErrContainerNotFound
+}
+
+// classifyLogFetchError maps a GetLogs failure to a sentinel error where Kubernetes
+// gives enough information to identify the cause. All other errors are returned
+// unchanged for kubernetes.MapError.
+func classifyLogFetchError(previous bool, err error) error {
+	if isPodNotFoundError(err) {
+		return ErrPodNotFound
+	}
+	if apierrors.IsBadRequest(err) {
+		if previous && isPreviousLogsUnavailableError(err) {
+			return ErrPreviousLogsUnavailable
+		}
+		if !previous && isContainerWaitingError(err) {
+			return ErrContainerNotStarted
+		}
+	}
+	return err
+}
+
+// isPodNotFoundError reports whether err is the API server's own pod lookup failure,
+// for example when the pod was deleted after the informer cache lookup. Other 404s
+// do not mean the pod is gone: a missing node reports kind "nodes", kubelet 404s
+// relayed by the API server report kind "pods/log", and client-go adds an
+// UnexpectedServerResponse cause when the 404 body is not a Status.
+func isPodNotFoundError(err error) bool {
+	var status apierrors.APIStatus
+	if !apierrors.IsNotFound(err) || !errors.As(err, &status) {
+		return false
+	}
+	details := status.Status().Details
+	return details != nil && details.Kind == "pods" &&
+		!apierrors.HasStatusCause(err, metav1.CauseTypeUnexpectedServerResponse)
+}
+
+func isPreviousLogsUnavailableError(err error) bool {
+	return strings.Contains(err.Error(), previousLogsUnavailableMessage)
+}
+
+func isContainerWaitingError(err error) bool {
+	return strings.Contains(err.Error(), containerWaitingMessage)
 }

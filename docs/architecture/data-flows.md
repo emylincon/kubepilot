@@ -202,8 +202,9 @@ how pod and container messages are sanitised.
 ### Container log retrieval
 
 Container logs are read from the Kubernetes API on demand and are never cached. The service first
-checks the pod and container against the Pod informer cache, so a request for a missing target does
-not reach the Kubernetes API.
+checks the pod and container against the Pod informer cache, so a request for a target missing from
+the cache does not reach the Kubernetes API. If Kubernetes rejects a log request, the service uses
+the Kubernetes response to choose a specific error code.
 
 ```mermaid
 sequenceDiagram
@@ -232,14 +233,30 @@ sequenceDiagram
       Res->>Res: Scan up to 4 MiB, keep newest 256 KiB on UTF-8 boundary
       Res-->>API: PodLogs
       API-->>Client: 200 logs, truncated, bytes_returned, cluster_id
-    else previous=true and Kubernetes returns 400 or 404
-      K8s--xRes: Error
+    else Kubernetes returns the API server pod 404 (pod deleted after the cache lookup)
+      K8s--xRes: 404
+      Res-->>API: ErrPodNotFound
+      API-->>Client: 404 pod_not_found
+    else Kubernetes returns any other 404
+      K8s--xRes: 404
+      Res-->>API: Error
+      API-->>Client: 404 kubernetes_not_found
+    else previous=true and Kubernetes returns 400 "previous terminated container not found"
+      K8s--xRes: 400
       Res-->>API: ErrPreviousLogsUnavailable
       API-->>Client: 404 previous_logs_unavailable
+    else previous=false and Kubernetes returns 400 "is waiting to start"
+      K8s--xRes: 400
+      Res-->>API: ErrContainerNotStarted
+      API-->>Client: 409 container_not_started
+    else Any other 400
+      K8s--xRes: 400
+      Res-->>API: Error
+      API-->>Client: 502 kubernetes_error
     else Any other error, timeout, or unreachable
       K8s--xRes: Error or no response
       Res-->>API: Error
-      API-->>Client: 401, 403, 404, 502, 503, or 504 ErrorResponse
+      API-->>Client: 401, 403, 502, 503, or 504 ErrorResponse
     end
   end
 ```
