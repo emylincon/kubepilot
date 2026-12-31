@@ -8,7 +8,8 @@ Separate scripts manage a local Kind cluster, which the Kubernetes service
 
 - Docker, running, with Docker Compose v2
 - [Kind](https://kind.sigs.k8s.io/), for the local cluster
-- `kubectl`, optional; `make cluster-status` uses it to list nodes
+- `kubectl`, optional; `make cluster-status` uses it to list nodes, and you need it to
+  [apply the RBAC manifests](#read-only-rbac)
 
 ## Run the stack
 
@@ -61,7 +62,8 @@ kind get kubeconfig
 - **Permissions:** the directory is `0700`, which keeps other host users out. The file is `0644` so
   that the container's non-root user (UID `10001`) can read it.
 - **Credentials:** the file holds Kind's administrator credentials for the local cluster. Git
-  ignores `.kubepilot/`; never commit or share the file. `make cluster-delete` removes it.
+  ignores `.kubepilot/`; never commit or share the file. `make cluster-delete` removes it. The
+  [read-only RBAC manifests](#read-only-rbac) do not restrict these credentials.
 
 ### Existing Kind clusters
 
@@ -213,11 +215,24 @@ KIND_CLUSTER_NAME=my-cluster make cluster-create
 KUBERNETES_CONTEXT=kind-my-cluster make dev
 ```
 
+### Read-only RBAC
+
+`infrastructure/local/manifests/rbac.yaml` defines a least-privilege service account for the
+Kubernetes service. `make cluster-create` does not apply it, and the local stack does not need it.
+To install it, run this from the repository root:
+
+```bash
+kubectl --context kind-kubepilot apply -f infrastructure/local/manifests/rbac.yaml
+```
+
+See [RBAC manifests](kubernetes-service.md#rbac-manifests) for the permissions it grants and how to
+check them.
+
 ## Test and validate
 
 The infrastructure tests check the Dockerfiles, Compose file, proxy routes, `.env.example`, Kind
-scripts, Make targets and the `test` CI workflow. They need Python 3.10 or later but no Docker
-daemon or cluster:
+scripts, RBAC manifests, Make targets and the `test` CI workflow. They need Python 3.10 or later but
+no Docker daemon or cluster:
 
 ```bash
 python3 -m unittest discover -s infrastructure/tests -p "test_*.py"
@@ -237,6 +252,9 @@ images without publishing them. To build the same images locally, with Docker ru
 ```bash
 docker compose build
 ```
+
+To test the Kubernetes service and its RBAC permissions against a running Kind cluster, use the
+opt-in [Kind integration tests](kubernetes-service.md#kind-integration-tests).
 
 ## Troubleshooting
 

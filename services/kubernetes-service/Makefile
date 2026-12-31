@@ -1,4 +1,4 @@
-.PHONY: help fmt lint test build run clean
+.PHONY: help fmt lint test test-integration build run clean
 
 BINARY := bin/kubernetes-service
 
@@ -15,6 +15,9 @@ lint: ## Run go vet and golangci-lint
 
 test: ## Run unit tests with race detector and coverage
 	go test -race -v -cover ./...
+
+test-integration: ## Run opt-in Kind integration tests (requires a local Kind cluster)
+	go test -tags=integration -race -v -count=1 -timeout=5m ./tests/...
 
 build: ## Build the server binary
 	go build -o $(BINARY) ./cmd/server

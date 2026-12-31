@@ -81,7 +81,9 @@ Its informers need only cluster-wide `list` and `watch` on Pods, Deployments, No
 On-demand requests need `list` on Namespaces, Services, and ReplicaSets, and `get` on Endpoints and
 the `pods/log` subresource (see
 [Kubernetes authentication](../development/kubernetes-service.md#kubernetes-authentication)). None
-of them reads Secrets.
+of them reads Secrets. `infrastructure/local/manifests/rbac.yaml` grants a dedicated service account
+exactly these permissions (see
+[RBAC manifests](../development/kubernetes-service.md#rbac-manifests)).
 
 Pod responses include container state and termination messages as Kubernetes reports them, without
 redaction. A workload can write its own termination message, and Kubernetes can fill it from the end
@@ -105,8 +107,8 @@ quote workload output such as failed probe responses. Treat events as untrusted 
 sensitive, and redact them before sending them to an external LLM.
 
 In Docker Compose, only the `kubernetes-service` container mounts the kubeconfig, read-only. That
-file holds Kind's administrator credentials for the local cluster, so least-privilege RBAC is not
-yet enforced there. See [Kubernetes access](../development/local-stack.md#kubernetes-access).
+file holds Kind's administrator credentials for the local cluster, so the read-only RBAC manifests
+are not enforced there. See [Kubernetes access](../development/local-stack.md#kubernetes-access).
 
 These invariants must hold as the planned connections are implemented. Most have no code to enforce
 them yet:
