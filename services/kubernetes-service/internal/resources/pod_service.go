@@ -142,6 +142,7 @@ func normalisePod(pod *corev1.Pod, clusterID string) models.Pod {
 	}
 
 	health, status := classifyPodHealth(pod)
+	reason, message := extractPodReasonAndMessage(pod)
 
 	lbls := make(map[string]string, len(pod.Labels))
 	maps.Copy(lbls, pod.Labels)
@@ -164,6 +165,8 @@ func normalisePod(pod *corev1.Pod, clusterID string) models.Pod {
 		Phase:          phase,
 		Status:         status,
 		Health:         health,
+		Reason:         reason,
+		Message:        message,
 		NodeName:       pod.Spec.NodeName,
 		RestartCount:   restarts + initRestarts,
 		Containers:     containers,
@@ -222,7 +225,7 @@ func extractContainerState(
 	case st.State.Waiting != nil:
 		state = containerStateWaiting
 		reason = st.State.Waiting.Reason
-		message = sanitiseContainerMessage(st.State.Waiting.Message)
+		message = sanitisePodMessage(st.State.Waiting.Message)
 	case st.State.Terminated != nil:
 		state = containerStateTerminated
 		reason = st.State.Terminated.Reason
@@ -251,7 +254,7 @@ func normaliseTermination(t *corev1.ContainerStateTerminated) *models.ContainerT
 	return &models.ContainerTermination{
 		ExitCode:   t.ExitCode,
 		Reason:     t.Reason,
-		Message:    sanitiseContainerMessage(t.Message),
+		Message:    sanitisePodMessage(t.Message),
 		FinishedAt: finishedAt,
 	}
 }
@@ -357,4 +360,22 @@ func allContainersReady(statuses []corev1.ContainerStatus) bool {
 		}
 	}
 	return true
+}
+
+// extractPodReasonAndMessage returns both values from one source so that a reason is never paired
+// with an unrelated message. Pod status outranks the PodScheduled condition, which is used only
+// for Pending pods. The returned message is sanitised.
+func extractPodReasonAndMessage(pod *corev1.Pod) (reason, message string) {
+	if pod.Status.Reason != "" || pod.Status.Message != "" {
+		return pod.Status.Reason, sanitisePodMessage(pod.Status.Message)
+	}
+	if pod.Status.Phase != corev1.PodPending {
+		return "", ""
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse {
+			return c.Reason, sanitisePodMessage(c.Message)
+		}
+	}
+	return "", ""
 }

@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	maxContainerMessageBytes         = 512
-	containerMessageTruncationSuffix = "... [truncated]"
-	redactedPlaceholder              = "[REDACTED]"
+	maxPodMessageBytes         = 512
+	podMessageTruncationSuffix = "... [truncated]"
+	redactedPlaceholder        = "[REDACTED]"
 
 	// sensitiveKeyPattern matches secret-bearing key names in snake_case, kebab-case,
 	// camelCase, and prefixed forms (e.g. DB_PASSWORD, PGPASSWORD, dbPassword,
@@ -151,10 +151,10 @@ var (
 	}
 )
 
-// sanitiseContainerMessage redacts secret-like patterns from a workload-controlled
-// container message and truncates the result to maxContainerMessageBytes on a valid
+// sanitisePodMessage redacts secret-like patterns from a pod-level or container
+// diagnostic message and truncates the result to maxPodMessageBytes on a valid
 // UTF-8 rune boundary.
-func sanitiseContainerMessage(message string) string {
+func sanitisePodMessage(message string) string {
 	if message == "" {
 		return ""
 	}
@@ -174,7 +174,7 @@ func sanitiseContainerMessage(message string) string {
 	s = redactValues(quotedKeyPattern, s)
 	s = redactKeyValues(s)
 
-	return truncateUTF8(s, maxContainerMessageBytes, containerMessageTruncationSuffix)
+	return truncateUTF8(s, maxPodMessageBytes, podMessageTruncationSuffix)
 }
 
 func redactAuthHeaders(s string) string {

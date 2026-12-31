@@ -1480,6 +1480,21 @@ components:
           type: string
           enum: [healthy, degraded, unhealthy, unknown]
           example: unhealthy
+        reason:
+          type: string
+          description: >-
+            Optional pod-level failure or scheduling reason. Populated from Kubernetes pod status
+            (`status.reason`) when present, or from the `PodScheduled` condition (`status=False`)
+            on `Pending` pods when pod status has no reason or message. Omitted when empty.
+          example: Evicted
+        message:
+          type: string
+          description: >-
+            Optional pod-level diagnostic message corresponding to `reason`. Treated as untrusted
+            input: secret-like patterns are replaced with `[REDACTED]` and messages exceeding 512
+            bytes are truncated on a valid UTF-8 boundary with a `... [truncated]` suffix. Omitted
+            when empty.
+          example: 'The node was low on resource: memory.'
         node_name:
           type: string
           example: kubepilot-worker

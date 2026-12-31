@@ -274,8 +274,9 @@ outage.
 
 `status` is a case-insensitive exact match against a pod's `health`, `phase` or `status` field. For
 example, `status=unhealthy` finds every unhealthy pod and `status=CrashLoopBackOff` finds one kind
-of failure. An unrecognised value returns an empty list, not an error. A blank or repeated `status`
-returns 400 `invalid_status`.
+of failure. It does not match the pod-level `reason`, so `status=Evicted` finds nothing; use
+`status=Failed` and check `reason`. An unrecognised value returns an empty list, not an error. A
+blank or repeated `status` returns 400 `invalid_status`.
 
 The first matching row determines a pod's `health` and `status`:
 
@@ -309,10 +310,32 @@ Keep these cases in mind when you read the results:
 `restart_count` on a pod is the total for its containers and init containers. `node_name` is empty
 until the pod is scheduled, and an unset CPU or memory request or limit is an empty string.
 
+#### Pod reason and message
+
+Both endpoints can return a pod-level `reason` and `message` that explain why a pod failed or cannot
+be scheduled. The first matching row determines their source:
+
+| Pod state                                                          | Source of `reason` and `message` | Example reasons                           |
+| ------------------------------------------------------------------ | -------------------------------- | ----------------------------------------- |
+| `status.reason` or `status.message` is set, in any phase           | Pod status                       | `Evicted`, `DeadlineExceeded`, `NodeLost` |
+| Phase is `Pending` and the `PodScheduled` condition is `False`     | `PodScheduled` condition         | `Unschedulable`, `SchedulingGated`        |
+| Any other state, including ordinary `Running` and `Succeeded` pods | None; both fields are omitted    | None                                      |
+
+Both values always come from the same source, and each is omitted when it is empty there. A pod can
+therefore have a `reason` without a `message`, or the reverse.
+
+These fields do not affect `health` or `status`: an evicted pod still has the status `Failed`, and
+an unschedulable pod `Pending`. Container failures are reported on each container instead, so a pod
+in `CrashLoopBackOff` normally has no pod-level `reason`.
+
+`message` is untrusted. It is sanitised as described below, and the service never writes it to its
+own logs. `reason` is returned as Kubernetes reports it.
+
 #### Container message redaction
 
-`state_message` and `termination.message` can contain workload output, so the service sanitises them
-for regular and init containers in both endpoints. The rules are in
+Container `state_message` and `termination.message` can contain workload output, so the service
+sanitises them for regular and init containers in both endpoints. The same rules apply to the
+[pod-level `message`](#pod-reason-and-message). They are in
 `internal/resources/pod_message_redaction.go`, and
 [ADR 0006](../decisions/0006-pod-container-message-redaction.md) explains the decision.
 
@@ -347,8 +370,10 @@ Redaction is best-effort: other key names and secret formats are not detected, s
 messages as untrusted. Known gaps include URL passwords that contain an unescaped double quote, flag
 values that start with `--`, YAML lists and block scalars (`password: |`), unquoted pairs joined by
 a comma without a space (`token: a,password: b`) and JSON that has been escaped more than once. To
-see text that was truncated, read the [container logs](#container-logs) if the workload also logged
-it. Container logs and [events](#events) are not redacted.
+see container text that was truncated, read the [container logs](#container-logs) if the workload
+also logged it; for truncated pod-level messages, inspect the pod directly with
+`kubectl describe pod` or check [events](#events) (which expire). Container logs and
+[events](#events) are not redacted.
 
 ### Container logs
 
