@@ -203,7 +203,7 @@ class TestJobCommands(unittest.TestCase):
             "go",
             GO_DIR,
             {
-                "go vet": r"\bgo vet \./\.\.\.",
+                "go vet": r"\bgo vet (?:-tags=\S+\s+)?\./\.\.\.",
                 "go test -race": r"\bgo test (?=.*-race\b).*\./\.\.\.",
                 "go build": r"\bgo build\b",
             },

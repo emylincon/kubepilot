@@ -126,8 +126,45 @@ If access to Pods, Nodes, Events or Deployments is denied, that cache cannot syn
 stays not ready. Namespaces, Services, Endpoints, ReplicaSets and container logs are not cached, so
 denied access to them does not affect readiness; the endpoints that read them return 403 instead.
 `pods/log` is a separate permission: access to `pods` does not include it. Metadata and readiness
-checks also call `/version`, which default Kubernetes RBAC lets every client read. The repository
-does not include RBAC manifests yet.
+checks also call `/version`, which default Kubernetes RBAC lets every client read.
+
+### RBAC manifests
+
+`infrastructure/local/manifests/rbac.yaml` grants exactly the permissions in the table above. It has
+no write verbs, no wildcards and no access to `secrets`.
+
+| Kind                 | Name                                    | Purpose                                      |
+| -------------------- | --------------------------------------- | -------------------------------------------- |
+| `Namespace`          | `kubepilot`                             | Holds the service account                    |
+| `ServiceAccount`     | `kubepilot-kubernetes-service`          | Identity for the service                     |
+| `ClusterRole`        | `kubepilot-kubernetes-service-readonly` | Cluster-wide, read-only permissions          |
+| `ClusterRoleBinding` | `kubepilot-kubernetes-service-readonly` | Grants the role to that service account only |
+
+With `kubectl` installed and the [Kind cluster](local-stack.md#kind-cluster) running, apply the
+manifest from the repository root:
+
+```bash
+kubectl --context kind-kubepilot apply -f infrastructure/local/manifests/rbac.yaml
+```
+
+Then check the permissions. The first command prints `yes`. The second prints `no` and exits with
+code 1:
+
+```bash
+kubectl --context kind-kubepilot auth can-i list pods --all-namespaces \
+  --as=system:serviceaccount:kubepilot:kubepilot-kubernetes-service
+kubectl --context kind-kubepilot auth can-i get secrets --all-namespaces \
+  --as=system:serviceaccount:kubepilot:kubepilot-kubernetes-service
+```
+
+Applying the manifest does not change the credentials of a service that is already configured.
+`make dev` and `make dev-k8s` still use the kubeconfig, which holds administrator credentials for a
+Kind cluster. The permissions apply only when the service authenticates as the service account, as
+the [Kind integration tests](#kind-integration-tests) do. The repository does not include a
+Deployment manifest for the service yet.
+
+If the service needs a new permission, update the manifest, the permissions table and
+`EXPECTED_PERMISSIONS` in `infrastructure/tests/test_rbac_manifests.py` together.
 
 ## Informer caches
 
@@ -565,6 +602,9 @@ go build -o /dev/null ./cmd/server
 `gofmt -l .` lists unformatted files but still exits successfully; CI fails if it lists any. Run
 `make fmt` to format them.
 
+These checks do not need a cluster. They skip the [Kind integration tests](#kind-integration-tests),
+which have the `integration` build tag.
+
 Validate the OpenAPI specifications from the repository root:
 
 ```bash
@@ -575,3 +615,62 @@ The `test` workflow in `.github/workflows/test.yml` runs all of these checks on 
 pushes to `main`. It also checks the [AI service](ai-service.md) and the [frontend](frontend.md),
 and [builds every service image](local-stack.md#test-and-validate). The separate `pre-commit`
 workflow repeats the formatting and lint checks.
+
+### Kind integration tests
+
+`services/kubernetes-service/tests/kind_integration_test.go` runs the API against a real Kind
+cluster, authenticated with a short-lived token for the service account in the
+[RBAC manifests](#rbac-manifests). The tests cover readiness, every resource endpoint, container
+logs and events, and check that Kubernetes denies Secret reads and writes to workloads. They are
+opt-in: neither `make test` nor CI runs them.
+
+You need:
+
+- Docker, running, and [Kind](https://kind.sigs.k8s.io/)
+- A running Kind cluster whose context is in your kubeconfig, with administrator credentials;
+  `make cluster-create` sets up both
+- A cluster that can pull `busybox:1.36.1`, or already has it
+
+From the repository root, create the cluster if necessary, then run the tests:
+
+```bash
+make cluster-create
+KUBERNETES_CONTEXT=kind-kubepilot make -C services/kubernetes-service test-integration
+```
+
+To call Go directly, run this from `services/kubernetes-service/`:
+
+```bash
+KUBERNETES_CONTEXT=kind-kubepilot go test -tags=integration -race -v -count=1 -timeout=10m ./tests/...
+```
+
+`-count=1` disables Go's test cache so every run contacts the live cluster and reloads
+`infrastructure/local/manifests/rbac.yaml`.
+
+**Safety guard:** the tests use your own credentials to create cluster-scoped objects, so they stop
+before changing anything unless both of these are true:
+
+- The context name starts with `kind-`. The tests use `KUBERNETES_CONTEXT`, your current context
+  when it is unset, or `kind-kubepilot` if neither is set.
+- The API server address is `localhost` or a loopback IP address. The kubeconfig exported for
+  Compose, `.kubepilot/kubeconfig`, uses `host.docker.internal` and is therefore refused.
+
+**Changes to the cluster:** you do not need to apply the RBAC manifest first. The tests apply it,
+replace any conflicting values and leave it installed. Workloads run in a temporary `kubepilot-it-*`
+namespace, which is deleted when the tests finish. If a run is interrupted or reaches the ten-minute
+timeout, that namespace can remain. Find it, then delete it by name:
+
+```bash
+kubectl --context kind-kubepilot get namespaces
+kubectl --context kind-kubepilot delete namespace <namespace-name>
+```
+
+If the tests fail during setup:
+
+| Message                     | Action                                                               |
+| --------------------------- | -------------------------------------------------------------------- |
+| `refusing to use context`   | Set `KUBERNETES_CONTEXT` to a local Kind context                     |
+| `load context`              | Run `make cluster-create`, or correct the context name               |
+| `from RBAC manifest`        | Check that Docker and the cluster are running: `make cluster-status` |
+| `wait for healthy fixtures` | Check that the cluster can pull `busybox:1.36.1`                     |
+| `sync informer caches`      | Check the `list` and `watch` rules in `rbac.yaml`                    |

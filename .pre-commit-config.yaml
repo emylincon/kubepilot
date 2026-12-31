@@ -14,6 +14,7 @@ repos:
       - id: mixed-line-ending
         args: [--fix=lf]
       - id: check-yaml
+        args: [--allow-multiple-documents]
         exclude: ^infrastructure/helm/.*/templates/
       - id: check-json
       - id: check-merge-conflict
@@ -64,14 +65,14 @@ repos:
 
       - id: go-vet
         name: go vet
-        entry: bash -c 'cd services/kubernetes-service && go vet ./...'
+        entry: bash -c 'cd services/kubernetes-service && go vet -tags=integration ./...'
         language: system
         files: ^services/kubernetes-service/.*\.go$
         pass_filenames: false
 
       - id: golangci-lint
         name: golangci-lint
-        entry: bash -c 'cd services/kubernetes-service && golangci-lint run ./...'
+        entry: bash -c 'cd services/kubernetes-service && golangci-lint run --build-tags=integration ./...'
         language: system
         files: ^services/kubernetes-service/.*\.go$
         pass_filenames: false
