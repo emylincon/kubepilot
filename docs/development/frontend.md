@@ -1,9 +1,10 @@
 # Frontend Development
 
 The React application in `frontend/` owns presentation, user interaction and the approval UI (see
-[ADR 0001](../decisions/0001-service-boundaries.md)). It is currently a dark-first application shell
-with routed navigation, cluster and namespace selectors, and a connection status. The selectors and
-status use the Kubernetes service; every section still renders a placeholder page.
+[ADR 0001](../decisions/0001-service-boundaries.md)). It currently provides a dark-first application
+shell with routed navigation, cluster and namespace selectors, a connection status, and an
+[overview dashboard](#overview-dashboard). These use the Kubernetes service; every other section
+still renders a placeholder page.
 
 ## Prerequisites
 
@@ -30,7 +31,7 @@ The frontend reads no environment variables yet.
 
 This server does not proxy `/api/v1`, so the top bar shows "Disconnected" and the page shows a
 cluster load error, even when the backend services are running. Navigation still works. To use the
-selectors with a real cluster, run the [full stack](#backend-access) instead.
+selectors and dashboard with a real cluster, run the [full stack](#backend-access) instead.
 
 To preview the production build:
 
@@ -41,22 +42,24 @@ npm --prefix frontend run preview
 
 ## Structure
 
-| Path                                  | Purpose                                               |
-| ------------------------------------- | ----------------------------------------------------- |
-| `src/main.tsx`                        | Mounts the application inside `BrowserRouter`         |
-| `src/App.tsx`                         | Defines the routes inside `ClusterScopeProvider`      |
-| `src/components/layout/AppLayout.tsx` | Top bar, primary navigation and main content region   |
-| `src/components/layout/navigation.ts` | Section labels, paths, icons and coming-soon flags    |
-| `src/components/common/`              | Shared loading, empty, error and status components    |
-| `src/hooks/ClusterScopeProvider.tsx`  | Loads clusters and namespaces; syncs scope to the URL |
-| `src/hooks/useClusterScope.ts`        | Hook and types for reading and changing the scope     |
-| `src/pages/`                          | Route-level pages; currently one shared placeholder   |
-| `src/services/apiClient.ts`           | HTTP client: timeout, cancellation and `ApiError`     |
-| `src/services/kubernetesService.ts`   | One typed function per Kubernetes service endpoint    |
-| `src/types/kubernetes.ts`             | Types matching the Kubernetes service OpenAPI file    |
-| `src/index.css`                       | Loads Tailwind CSS and sets the dark colour scheme    |
-| `src/test/setup.ts`                   | Adds DOM matchers and cleans up after each test       |
-| `vite.config.ts`                      | Configures the React and Tailwind plugins, and Vitest |
+| Path                                   | Purpose                                               |
+| -------------------------------------- | ----------------------------------------------------- |
+| `src/main.tsx`                         | Mounts the application inside `BrowserRouter`         |
+| `src/App.tsx`                          | Defines the routes inside `ClusterScopeProvider`      |
+| `src/components/layout/AppLayout.tsx`  | Top bar, primary navigation and main content region   |
+| `src/components/layout/navigation.ts`  | Section labels, paths, icons and coming-soon flags    |
+| `src/components/common/`               | Shared loading, empty, error and status components    |
+| `src/hooks/ClusterScopeProvider.tsx`   | Loads clusters and namespaces; syncs scope to the URL |
+| `src/hooks/useClusterScope.ts`         | Hook and types for reading and changing the scope     |
+| `src/hooks/useOverviewData.ts`         | Loads nodes, workload health and events for Overview  |
+| `src/pages/OverviewPage.tsx`           | Overview dashboard                                    |
+| `src/pages/SectionPlaceholderPage.tsx` | Shared page for sections that are not built yet       |
+| `src/services/apiClient.ts`            | HTTP client: timeout, cancellation and `ApiError`     |
+| `src/services/kubernetesService.ts`    | One typed function per Kubernetes service endpoint    |
+| `src/types/kubernetes.ts`              | Types matching the Kubernetes service OpenAPI file    |
+| `src/index.css`                        | Loads Tailwind CSS and sets the dark colour scheme    |
+| `src/test/setup.ts`                    | Adds DOM matchers and cleans up after each test       |
+| `vite.config.ts`                       | Configures the React and Tailwind plugins, and Vitest |
 
 Tailwind CSS 4 runs through its Vite plugin, so there is no `tailwind.config.js` or PostCSS
 configuration.
@@ -68,7 +71,7 @@ both the sidebar links and the routes:
 
 | Section         | Path              | Current page             |
 | --------------- | ----------------- | ------------------------ |
-| Overview        | `/`               | Placeholder              |
+| Overview        | `/`               | `OverviewPage`           |
 | Clusters        | `/clusters`       | Placeholder              |
 | Workloads       | `/workloads`      | Placeholder              |
 | AI Assistant    | `/ai-assistant`   | Placeholder, coming soon |
@@ -82,8 +85,8 @@ so the selected scope is not lost. Use `useLocation().search` in the same way wh
 between views.
 
 To add a section, add an entry to `NAVIGATION_ITEMS` and to `SECTIONS` in `App.test.tsx`. `App.tsx`
-currently renders `SectionPlaceholderPage` for every entry, so change its route mapping when you add
-a real page.
+renders `OverviewPage` at `/` and `SectionPlaceholderPage` for every other entry, so change its
+route mapping when you add a real page.
 
 ## Cluster and namespace scope
 
@@ -130,6 +133,40 @@ Current limitations:
 - Changing the cluster keeps the selected namespace, even if the new cluster does not have it. The
   Kubernetes service currently supports one cluster, and namespace requests do not include the
   cluster ID.
+
+## Overview dashboard
+
+`OverviewPage` combines the shared scope with the hooks in `useOverviewData.ts`:
+
+| Section              | Source                                                        | Scope              |
+| -------------------- | ------------------------------------------------------------- | ------------------ |
+| Cluster summary      | `useClusterScope`, and `useClusterNodes` for the node counts  | Whole cluster      |
+| Workload summary     | `useWorkloadHealth`, from `/api/v1/workloads/health`          | Selected namespace |
+| Recent activity      | `useRecentEvents`, the newest 20 events from `/api/v1/events` | Selected namespace |
+| Resource utilisation | None; labelled "Pending Phase 4"                              | n/a                |
+| Incident summary     | None; labelled "Pending Phase 5"                              | n/a                |
+
+The two pending sections contain no metrics. Do not add sample values to them.
+
+Each hook returns its own loading flag, error and `retry` function, so one failed request does not
+hide the other sections. A failed node request leaves the cluster name, version and namespace count
+visible and marks both node counts "Unavailable". If the cluster list itself fails to load, the
+sections say that their data is unavailable, and the **Retry** button is in the error above the
+page.
+
+Workload counts use the Kubernetes service's
+[health classification](kubernetes-service.md#workload-health), not pod phases such as `Running` or
+`Pending`.
+
+Current limitations:
+
+- Node counts, workload health and events load when the page opens, when the scope changes or on
+  **Retry**. Only the cluster details and connection status refresh every 30 seconds.
+- Node and namespace counts cover at most 10 pages of 500 items. Beyond that, the total is marked
+  `(truncated)`, and the healthy node count covers only the loaded nodes.
+
+See [the overview data flow](../architecture/data-flows.md#frontend-overview-dashboard) for the
+request sequence.
 
 ## Backend access
 

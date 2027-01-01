@@ -11,19 +11,21 @@ independently deployable application components behind a thin Nginx reverse prox
 > `GET /api/v1/deployments/{namespace}/{name}/history`, `GET /api/v1/services`,
 > `GET /api/v1/services/{namespace}/{name}/endpoints`, `GET /api/v1/workloads/health`, and
 > `GET /api/v1/events`. It caches Pods, Deployments, Nodes, and Events through informers. The Python
-> AI service is a scaffold that implements health and readiness only. The React frontend is an
-> application shell with client-side routing. It calls `GET /api/v1/clusters` and
-> `GET /api/v1/namespaces` for its scope selectors, and its views are still placeholders. PostgreSQL
-> (`pgvector`) runs in Docker Compose, but `database/migrations/` does not exist yet and no service
-> connects to PostgreSQL, Prometheus, Loki, or an LLM provider.
+> AI service is a scaffold that implements health and readiness only. The React frontend uses
+> client-side routing. It calls `GET /api/v1/clusters` and `GET /api/v1/namespaces` for its scope
+> selectors, and `GET /api/v1/nodes`, `GET /api/v1/workloads/health`, and `GET /api/v1/events` for
+> its overview dashboard. Its other views are still placeholders. PostgreSQL (`pgvector`) runs in
+> Docker Compose, but `database/migrations/` does not exist yet and no service connects to
+> PostgreSQL, Prometheus, Loki, or an LLM provider.
 
 ## Documents in this section
 
 - [Service Boundaries](service-boundaries.md): component responsibilities, prohibitions, trust
   boundaries, and database table ownership.
 - [Data Flows](data-flows.md): request and streaming flows for cluster metadata, readiness, informer
-  caches, resource discovery, frontend scope selection, container logs, workload health and events,
-  planned resource queries, AI investigations, and human-approved remediation.
+  caches, resource discovery, frontend scope selection, the overview dashboard, container logs,
+  workload health and events, planned resource queries, AI investigations, and human-approved
+  remediation.
 
 Related references:
 

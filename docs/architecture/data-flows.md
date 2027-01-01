@@ -1,8 +1,8 @@
 # Data Flows
 
 This document describes the implemented cluster metadata, readiness, informer cache, resource
-discovery, frontend scope selection, container log, workload health, and event flows, then
-KubePilot's planned core data flows.
+discovery, frontend scope selection, overview dashboard, container log, workload health, and event
+flows, then KubePilot's planned core data flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
@@ -149,7 +149,8 @@ sequenceDiagram
 ```
 
 Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend calls
-`/api/v1/namespaces` for its namespace selector, but does not call `/api/v1/nodes` yet. See
+`/api/v1/namespaces` for its namespace selector and `/api/v1/nodes` for its
+[overview dashboard](#frontend-overview-dashboard). See
 [Namespaces and nodes](../development/kubernetes-service.md#namespaces-and-nodes) for the health
 rules and behaviour during an outage.
 
@@ -203,6 +204,49 @@ when hidden and avoiding overlapping requests) to keep the connection status liv
 request carries no cluster identifier because the Kubernetes service supports one cluster. See
 [Cluster and namespace scope](../development/frontend.md#cluster-and-namespace-scope) for the hook
 and its limitations.
+
+### Frontend overview dashboard
+
+`OverviewPage` takes the cluster details, namespace count and connection status from
+`ClusterScopeProvider`. Once a cluster is selected, it sends three independent groups of requests,
+so a slow or failed request affects only its own section.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant UI as OverviewPage (React)
+  participant Scope as ClusterScopeProvider
+  participant Proxy as Nginx proxy
+  participant Go as Kubernetes Service (Go)
+
+  UI->>Scope: Read cluster, namespaces, selected namespace and connection status
+  Note over UI,Go: No requests below are sent until a cluster is selected
+
+  par Cluster summary (whole cluster)
+    loop Up to 10 pages (limit=500, following next_cursor)
+      UI->>Proxy: GET /api/v1/nodes?limit=500[&cursor=...]
+      Proxy->>Go: Forward request
+      Go-->>UI: 200 page, or ErrorResponse (via Proxy)
+    end
+    UI->>UI: Count total and healthy nodes
+  and Workload summary (selected namespace)
+    UI->>Proxy: GET /api/v1/workloads/health[?namespace=...]
+    Proxy->>Go: Forward request
+    Go-->>UI: 200 health counts, or ErrorResponse (via Proxy)
+  and Recent activity (selected namespace)
+    UI->>Proxy: GET /api/v1/events?limit=20[&namespace=...]
+    Proxy->>Go: Forward request
+    Go-->>UI: 200 newest events, or ErrorResponse (via Proxy)
+  end
+
+  opt A section fails
+    Note over UI: That section shows an error, and Retry repeats only its request
+  end
+```
+
+Changing the namespace cancels and repeats only the workload and event requests. These three groups
+are not polled. See [Overview dashboard](../development/frontend.md#overview-dashboard) for the
+section states and limitations.
 
 ### Pod discovery and details
 
@@ -389,8 +433,9 @@ sequenceDiagram
   API-->>Client: 200 overall_health, pods, deployments
 ```
 
-Through the reverse proxy, all of these paths use the `/api/v1/` fallback. The frontend does not
-call them yet. See [Deployments](../development/kubernetes-service.md#deployments),
+Through the reverse proxy, all of these paths use the `/api/v1/` fallback. The frontend calls only
+`/api/v1/workloads/health`, for its [overview dashboard](#frontend-overview-dashboard). See
+[Deployments](../development/kubernetes-service.md#deployments),
 [Services and endpoints](../development/kubernetes-service.md#services-and-endpoints), and
 [Workload health](../development/kubernetes-service.md#workload-health) for the rules and error
 codes.
@@ -433,7 +478,8 @@ sequenceDiagram
   end
 ```
 
-Through the reverse proxy, the path uses the `/api/v1/` fallback. The frontend and AI service do not
+Through the reverse proxy, the path uses the `/api/v1/` fallback. The frontend calls it for the
+recent activity on its [overview dashboard](#frontend-overview-dashboard); the AI service does not
 call it yet. See [Events](../development/kubernetes-service.md#events) for the filters and
 normalisation rules.
 
@@ -443,13 +489,15 @@ This section covers the frontend's use of the resource endpoints, and the Promet
 queries. The namespace, node, pod, container log, deployment, service, workload health, and event
 endpoints in [section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already
 implemented. The frontend calls only the cluster and namespace lists, for its
-[scope selectors](#frontend-cluster-and-namespace-scope).
+[scope selectors](#frontend-cluster-and-namespace-scope), and the node, workload health, and event
+endpoints, for its [overview dashboard](#frontend-overview-dashboard).
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
 
-- The frontend will list events through the [implemented event endpoint](#event-retrieval), which
-  reads the informer cache instead of polling the Kubernetes API.
+- The frontend will add filtered, paginated event views through the
+  [implemented event endpoint](#event-retrieval), which reads the informer cache instead of polling
+  the Kubernetes API.
 - Listings share one filtering and pagination contract
   ([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)), which the implemented list
   endpoints already use. See

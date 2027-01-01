@@ -5,7 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { CLUSTER_POLL_INTERVAL_MS } from './hooks/ClusterScopeProvider';
 import { ApiError } from './services/apiClient';
-import { listClusters, listNamespaces } from './services/kubernetesService';
+import {
+  getWorkloadHealth,
+  listClusters,
+  listEvents,
+  listNamespaces,
+  listNodes,
+} from './services/kubernetesService';
 import type {
   ClusterInfo,
   ClusterListResponse,
@@ -14,8 +20,11 @@ import type {
 } from './types/kubernetes';
 
 vi.mock('./services/kubernetesService', () => ({
+  getWorkloadHealth: vi.fn(),
   listClusters: vi.fn(),
+  listEvents: vi.fn(),
   listNamespaces: vi.fn(),
+  listNodes: vi.fn(),
 }));
 
 const SECTIONS = [
@@ -171,6 +180,22 @@ describe('App', () => {
     vi.resetAllMocks();
     vi.mocked(listClusters).mockResolvedValue(CLUSTERS);
     vi.mocked(listNamespaces).mockResolvedValue(NAMESPACES);
+    vi.mocked(listNodes).mockResolvedValue({
+      items: [],
+      limit: 500,
+      cluster_id: 'cluster-local',
+    });
+    vi.mocked(getWorkloadHealth).mockResolvedValue({
+      cluster_id: 'cluster-local',
+      overall_health: 'healthy',
+      pods: { total: 0, healthy: 0, degraded: 0, unhealthy: 0, unknown: 0 },
+      deployments: { total: 0, healthy: 0, degraded: 0, unhealthy: 0 },
+    });
+    vi.mocked(listEvents).mockResolvedValue({
+      items: [],
+      limit: 20,
+      cluster_id: 'cluster-local',
+    });
   });
 
   describe('layout shell', () => {
