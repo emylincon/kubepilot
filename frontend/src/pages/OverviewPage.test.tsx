@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -262,6 +263,14 @@ function mockSuccess(): void {
   vi.mocked(listEvents).mockResolvedValue(EVENTS);
 }
 
+/** Records the rendered text after every committed render, including single-render flashes. */
+function CommitProbe({ snapshots }: { snapshots: string[] }) {
+  useLayoutEffect(() => {
+    snapshots.push(document.body.textContent);
+  });
+  return null;
+}
+
 describe('OverviewPage', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -445,6 +454,25 @@ describe('OverviewPage', () => {
       expect(item).toHaveTextContent('BackOff');
       expect(item).not.toHaveTextContent(/invalid date|undefined|1970/i);
     });
+
+    it('does not attribute a cluster-scoped event to a namespace', async () => {
+      vi.mocked(listEvents).mockResolvedValue(
+        buildEventList([
+          buildEvent({
+            namespace: 'default',
+            name: 'node-a.1',
+            reason: 'NodeNotReady',
+            involved_object: { kind: 'Node', name: 'node-a' },
+          }),
+        ]),
+      );
+
+      await renderOverview();
+
+      const item = await within(getSection(RECENT_ACTIVITY)).findByRole('listitem');
+      expect(item).toHaveTextContent('Node/node-a');
+      expect(item).not.toHaveTextContent('(default)');
+    });
   });
 
   describe('future phases', () => {
@@ -511,6 +539,57 @@ describe('OverviewPage', () => {
         namespace: 'payments',
         limit: EVENT_LIMIT,
       });
+    });
+
+    it('shows loading instead of stale data on every committed render after a namespace change', async () => {
+      const snapshots: string[] = [];
+      const baseScope = buildScope();
+      const buildTree = (scope: ClusterScopeContextValue) => (
+        <MemoryRouter>
+          <ClusterScopeContext.Provider value={scope}>
+            <OverviewPage />
+            <CommitProbe snapshots={snapshots} />
+          </ClusterScopeContext.Provider>
+        </MemoryRouter>
+      );
+      const { rerender } = render(buildTree(baseScope));
+      await act(() => Promise.resolve());
+      await expectMetric(() => getWorkloadGroup('Pods'), 'Total', '29');
+      expect(
+        await within(getSection(RECENT_ACTIVITY)).findByText('BackOff', { exact: false }),
+      ).toBeInTheDocument();
+
+      const pendingWorkloads = createDeferred<WorkloadHealthSummary>();
+      const pendingEvents = createDeferred<EventListResponse>();
+      vi.mocked(getWorkloadHealth).mockReturnValue(pendingWorkloads.promise);
+      vi.mocked(listEvents).mockReturnValue(pendingEvents.promise);
+      snapshots.length = 0;
+
+      rerender(buildTree({ ...baseScope, selectedNamespace: 'payments' }));
+
+      expect(snapshots.length).toBeGreaterThan(0);
+      for (const snapshot of snapshots) {
+        expect(snapshot).not.toContain('BackOff');
+        expect(snapshot).toContain('Loading workload health...');
+        expect(snapshot).toContain('Loading recent Kubernetes events...');
+      }
+
+      await act(async () => {
+        pendingWorkloads.resolve({
+          ...WORKLOADS,
+          namespace: 'payments',
+          pods: { total: 7, healthy: 7, degraded: 0, unhealthy: 0, unknown: 0 },
+        });
+        pendingEvents.resolve(buildEventList([buildEvent({ reason: 'FailedScheduling' })]));
+        await Promise.resolve();
+      });
+
+      await expectMetric(() => getWorkloadGroup('Pods'), 'Total', '7');
+      expect(
+        await within(getSection(RECENT_ACTIVITY)).findByText('FailedScheduling', {
+          exact: false,
+        }),
+      ).toBeInTheDocument();
     });
 
     it('ignores a late response for the previously selected namespace', async () => {

@@ -374,7 +374,7 @@ export function OverviewPage() {
             {events.map((event) => {
               const timestamp = getEventTimestamp(event);
               const isWarning = event.type === 'Warning';
-              const eventNamespace = event.involved_object.namespace ?? event.namespace;
+              const eventNamespace = event.involved_object.namespace;
               return (
                 <li
                   key={`${event.namespace}/${event.name}`}
