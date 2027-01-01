@@ -2,9 +2,9 @@
 
 The React application in `frontend/` owns presentation, user interaction and the approval UI (see
 [ADR 0001](../decisions/0001-service-boundaries.md)). It currently provides a dark-first application
-shell with routed navigation, cluster and namespace selectors, a connection status, and an
-[overview dashboard](#overview-dashboard). These use the Kubernetes service; every other section
-still renders a placeholder page.
+shell with routed navigation, cluster and namespace selectors, a connection status, an
+[overview dashboard](#overview-dashboard) and a [clusters view](#clusters-view). These use the
+Kubernetes service; every other section still renders a placeholder page.
 
 ## Prerequisites
 
@@ -31,7 +31,7 @@ The frontend reads no environment variables yet.
 
 This server does not proxy `/api/v1`, so the top bar shows "Disconnected" and the page shows a
 cluster load error, even when the backend services are running. Navigation still works. To use the
-selectors and dashboard with a real cluster, run the [full stack](#backend-access) instead.
+selectors and data views with a real cluster, run the [full stack](#backend-access) instead.
 
 To preview the production build:
 
@@ -52,7 +52,9 @@ npm --prefix frontend run preview
 | `src/hooks/ClusterScopeProvider.tsx`   | Loads clusters and namespaces; syncs scope to the URL |
 | `src/hooks/useClusterScope.ts`         | Hook and types for reading and changing the scope     |
 | `src/hooks/useOverviewData.ts`         | Loads nodes, workload health and events for Overview  |
+| `src/hooks/useNodesPage.ts`            | Loads one page of nodes at a time for Clusters        |
 | `src/pages/OverviewPage.tsx`           | Overview dashboard                                    |
+| `src/pages/ClustersPage.tsx`           | Clusters, nodes and namespaces view                   |
 | `src/pages/SectionPlaceholderPage.tsx` | Shared page for sections that are not built yet       |
 | `src/services/apiClient.ts`            | HTTP client: timeout, cancellation and `ApiError`     |
 | `src/services/kubernetesService.ts`    | One typed function per Kubernetes service endpoint    |
@@ -72,7 +74,7 @@ both the sidebar links and the routes:
 | Section         | Path              | Current page             |
 | --------------- | ----------------- | ------------------------ |
 | Overview        | `/`               | `OverviewPage`           |
-| Clusters        | `/clusters`       | Placeholder              |
+| Clusters        | `/clusters`       | `ClustersPage`           |
 | Workloads       | `/workloads`      | Placeholder              |
 | AI Assistant    | `/ai-assistant`   | Placeholder, coming soon |
 | Incidents       | `/incidents`      | Placeholder, coming soon |
@@ -85,8 +87,8 @@ so the selected scope is not lost. Use `useLocation().search` in the same way wh
 between views.
 
 To add a section, add an entry to `NAVIGATION_ITEMS` and to `SECTIONS` in `App.test.tsx`. `App.tsx`
-renders `OverviewPage` at `/` and `SectionPlaceholderPage` for every other entry, so change its
-route mapping when you add a real page.
+renders `OverviewPage` at `/`, `ClustersPage` at `/clusters` and `SectionPlaceholderPage` for every
+other entry, so change its route mapping when you add a real page.
 
 ## Cluster and namespace scope
 
@@ -166,6 +168,40 @@ Current limitations:
   `(truncated)`, and the healthy node count covers only the loaded nodes.
 
 See [the overview data flow](../architecture/data-flows.md#frontend-overview-dashboard) for the
+request sequence.
+
+## Clusters view
+
+`ClustersPage` shows three sections:
+
+| Section    | Source                                         | Contents                                                       |
+| ---------- | ---------------------------------------------- | -------------------------------------------------------------- |
+| Clusters   | `useClusterScope`                              | Name, ID, Kubernetes version, connection status, switch button |
+| Nodes      | `useNodesPage`, 20 per page of `/api/v1/nodes` | Name, readiness and health, roles, kubelet version             |
+| Namespaces | `useClusterScope`                              | Name, status, select button                                    |
+
+Switching the cluster or selecting a namespace changes the
+[shared scope](#cluster-and-namespace-scope), so the top bar, the URL and every other view follow.
+**All namespaces** clears the namespace filter. Nodes are cluster-scoped, so the filter does not
+affect them.
+
+The API returns only a `next_cursor`, so `useNodesPage` remembers the cursors it has visited to
+support **Previous**. Changing the cluster returns to page 1, and **Retry** repeats the page that
+failed. Cordoned nodes are also labelled `SchedulingDisabled`.
+
+Each section has its own loading, empty and error states. If a background cluster refresh fails, the
+last known clusters stay visible below the error.
+
+Current limitations:
+
+- Nodes load when the page opens, when the cluster or page changes, or on **Retry**. They are not
+  polled.
+- The table shows the page number but not the total, because the API does not return one.
+- The namespace list has the same limit as the namespace selector, and is marked
+  `(Showing partial list)` when it is incomplete.
+- Cluster and namespace errors appear twice: above the page content and in their own section.
+
+See [the clusters view data flow](../architecture/data-flows.md#frontend-clusters-view) for the
 request sequence.
 
 ## Backend access

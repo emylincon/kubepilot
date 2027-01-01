@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { NAVIGATION_ITEMS } from './components/layout/navigation';
 import { ClusterScopeProvider } from './hooks/ClusterScopeProvider';
+import { ClustersPage } from './pages/ClustersPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { SectionPlaceholderPage } from './pages/SectionPlaceholderPage';
 
@@ -28,6 +29,8 @@ export function App() {
               element={
                 item.path === '/' ? (
                   <OverviewPage />
+                ) : item.path === '/clusters' ? (
+                  <ClustersPage />
                 ) : (
                   <SectionPlaceholderPage
                     title={item.label}

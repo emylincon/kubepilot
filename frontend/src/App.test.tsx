@@ -312,6 +312,27 @@ describe('App', () => {
       },
     );
 
+    it('renders the clusters, nodes and namespaces view at /clusters', async () => {
+      await renderApp('/clusters');
+
+      const main = within(screen.getByRole('main'));
+      for (const name of ['Clusters', 'Nodes', 'Namespaces']) {
+        expect(main.getByRole('region', { name })).toBeInTheDocument();
+      }
+      expect(document.title).toBe('Clusters · KubePilot');
+    });
+
+    it('applies a namespace picked on /clusters to the shared scope', async () => {
+      await renderApp('/clusters?cluster=cluster-staging');
+      const namespaces = within(screen.getByRole('region', { name: 'Namespaces' }));
+
+      fireEvent.click(await namespaces.findByRole('button', { name: /payments/i }));
+
+      await expectSelectedScope('cluster-staging', 'payments');
+      expect(getCurrentUrl().pathname).toBe('/clusters');
+      expect(getCurrentUrl().searchParams.get('namespace')).toBe('payments');
+    });
+
     it('falls back to Overview for an unknown route', async () => {
       await renderApp('/does-not-exist');
 

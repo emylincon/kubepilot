@@ -9,9 +9,10 @@ reports deployment rollout history, service endpoints and a workload health summ
 bounded container logs on demand, including those of a previous container instance, and lists recent
 Kubernetes events with filters for the affected object and event type. The Python AI service is a
 scaffold that provides health endpoints only. The React frontend has routed navigation, cluster and
-namespace selectors, a connection status, and an overview dashboard showing cluster details,
-workload health and recent events; its other views are still placeholders. Docker Compose defines
-all three with PostgreSQL behind a reverse proxy. See the [project plan](plans/project.md).
+namespace selectors, a connection status, an overview dashboard showing cluster details, workload
+health and recent events, and a clusters view listing clusters, nodes and namespaces; its other
+views are still placeholders. Docker Compose defines all three with PostgreSQL behind a reverse
+proxy. See the [project plan](plans/project.md).
 
 ## Architecture
 
