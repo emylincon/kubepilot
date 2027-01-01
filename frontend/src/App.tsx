@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { NAVIGATION_ITEMS } from './components/layout/navigation';
 import { ClusterScopeProvider } from './hooks/ClusterScopeProvider';
+import { OverviewPage } from './pages/OverviewPage';
 import { SectionPlaceholderPage } from './pages/SectionPlaceholderPage';
 
 function FallbackRedirect() {
@@ -25,11 +26,15 @@ export function App() {
               index={item.path === '/'}
               path={item.path === '/' ? undefined : item.path}
               element={
-                <SectionPlaceholderPage
-                  title={item.label}
-                  description={item.description}
-                  isComingSoon={item.isComingSoon}
-                />
+                item.path === '/' ? (
+                  <OverviewPage />
+                ) : (
+                  <SectionPlaceholderPage
+                    title={item.label}
+                    description={item.description}
+                    isComingSoon={item.isComingSoon}
+                  />
+                )
               }
             />
           ))}
