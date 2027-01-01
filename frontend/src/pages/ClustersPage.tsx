@@ -279,26 +279,42 @@ export function ClustersPage() {
 
         {!isLoadingClusters &&
           selectedClusterId !== '' &&
-          !isLoadingNodes &&
-          (nodes.length > 0 || pageNumber > 1) && (
+          (nodes.length > 0 || pageNumber > 1 || isLoadingNodes) && (
             <div className="mt-4 flex items-center justify-between gap-4">
               <span className="text-xs text-slate-400">
-                Showing {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} on page {pageNumber}
+                {isLoadingNodes || nodesError !== null ? (
+                  <>Page {pageNumber}</>
+                ) : (
+                  <>
+                    Showing {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} on page{' '}
+                    {pageNumber}
+                  </>
+                )}
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={goToPreviousPage}
-                  disabled={!hasPreviousPage}
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                  onClick={() => {
+                    if (!isLoadingNodes && hasPreviousPage) {
+                      goToPreviousPage();
+                    }
+                  }}
+                  disabled={!isLoadingNodes && !hasPreviousPage}
+                  aria-disabled={isLoadingNodes || !hasPreviousPage}
+                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                 >
                   Previous
                 </button>
                 <button
                   type="button"
-                  onClick={goToNextPage}
-                  disabled={!hasNextPage}
-                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                  onClick={() => {
+                    if (!isLoadingNodes && hasNextPage) {
+                      goToNextPage();
+                    }
+                  }}
+                  disabled={!isLoadingNodes && !hasNextPage}
+                  aria-disabled={isLoadingNodes || !hasNextPage}
+                  className="rounded-md border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400"
                 >
                   Next
                 </button>

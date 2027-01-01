@@ -270,6 +270,10 @@ describe('ClustersPage', () => {
       await renderClusters(NO_CLUSTER_SCOPE);
 
       expect(within(getSection(CLUSTERS)).getByText(/no clusters/i)).toBeInTheDocument();
+      expect(
+        within(getSection(NAMESPACES)).getByText(/select a connected cluster/i),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/no namespaces/i)).not.toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(listNodes).not.toHaveBeenCalled();
@@ -552,9 +556,25 @@ describe('ClustersPage', () => {
       expect(await within(getSection(NODES)).findByRole('alert')).toHaveTextContent(
         'Cursor is invalid.',
       );
+      expect(within(getSection(NODES)).queryByText(/showing 0 nodes/i)).not.toBeInTheDocument();
 
       fireEvent.click(getPageButton('Previous'));
       expect(await within(getSection(NODES)).findByText('node-page-1')).toBeInTheDocument();
+    });
+
+    it('preserves keyboard focus on the pagination button across page transitions', async () => {
+      mockThreeNodePages();
+      await renderClusters();
+      await within(getSection(NODES)).findByText('node-page-1');
+
+      const nextButton = getPageButton('Next');
+      nextButton.focus();
+      expect(nextButton).toHaveFocus();
+
+      fireEvent.click(nextButton);
+      await within(getSection(NODES)).findByText('node-page-2');
+
+      expect(getPageButton('Next')).toHaveFocus();
     });
 
     it('keeps the current page when only the namespace changes', async () => {
