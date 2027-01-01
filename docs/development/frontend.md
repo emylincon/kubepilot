@@ -1,10 +1,9 @@
 # Frontend Development
 
 The React application in `frontend/` owns presentation, user interaction and the approval UI (see
-[ADR 0001](../decisions/0001-service-boundaries.md)). It is currently a scaffold: a dark-first
-layout shell with placeholder navigation. A typed Kubernetes API client and shared state components
-exist, but no view uses them yet, so the running application makes no API calls. The cluster,
-namespace and "Disconnected" values in the top bar are static placeholders.
+[ADR 0001](../decisions/0001-service-boundaries.md)). It is currently a dark-first application shell
+with routed navigation, cluster and namespace selectors, and a connection status. The selectors and
+status use the Kubernetes service; every section still renders a placeholder page.
 
 ## Prerequisites
 
@@ -27,7 +26,11 @@ make dev-frontend
 ```
 
 Open `http://localhost:5173`. If that port is in use, Vite selects another one and prints the URL.
-The backend services do not need to be running, and the frontend reads no environment variables yet.
+The frontend reads no environment variables yet.
+
+This server does not proxy `/api/v1`, so the top bar shows "Disconnected" and the page shows a
+cluster load error, even when the backend services are running. Navigation still works. To use the
+selectors with a real cluster, run the [full stack](#backend-access) instead.
 
 To preview the production build:
 
@@ -40,10 +43,14 @@ npm --prefix frontend run preview
 
 | Path                                  | Purpose                                               |
 | ------------------------------------- | ----------------------------------------------------- |
-| `src/main.tsx`                        | Mounts the application                                |
-| `src/App.tsx`                         | Holds the active section and renders its placeholder  |
+| `src/main.tsx`                        | Mounts the application inside `BrowserRouter`         |
+| `src/App.tsx`                         | Defines the routes inside `ClusterScopeProvider`      |
 | `src/components/layout/AppLayout.tsx` | Top bar, primary navigation and main content region   |
+| `src/components/layout/navigation.ts` | Section labels, paths, icons and coming-soon flags    |
 | `src/components/common/`              | Shared loading, empty, error and status components    |
+| `src/hooks/ClusterScopeProvider.tsx`  | Loads clusters and namespaces; syncs scope to the URL |
+| `src/hooks/useClusterScope.ts`        | Hook and types for reading and changing the scope     |
+| `src/pages/`                          | Route-level pages; currently one shared placeholder   |
 | `src/services/apiClient.ts`           | HTTP client: timeout, cancellation and `ApiError`     |
 | `src/services/kubernetesService.ts`   | One typed function per Kubernetes service endpoint    |
 | `src/types/kubernetes.ts`             | Types matching the Kubernetes service OpenAPI file    |
@@ -51,12 +58,78 @@ npm --prefix frontend run preview
 | `src/test/setup.ts`                   | Adds DOM matchers and cleans up after each test       |
 | `vite.config.ts`                      | Configures the React and Tailwind plugins, and Vitest |
 
-Navigation uses component state, not a router, so sections have no URLs and a page reload returns to
-Overview. To add a section, update `NAVIGATION_SECTIONS` in `AppLayout.tsx` and the expected list in
-`App.test.tsx`.
-
 Tailwind CSS 4 runs through its Vite plugin, so there is no `tailwind.config.js` or PostCSS
 configuration.
+
+## Routing and navigation
+
+`react-router-dom` handles routing in the browser. `NAVIGATION_ITEMS` in `navigation.ts` defines
+both the sidebar links and the routes:
+
+| Section         | Path              | Current page             |
+| --------------- | ----------------- | ------------------------ |
+| Overview        | `/`               | Placeholder              |
+| Clusters        | `/clusters`       | Placeholder              |
+| Workloads       | `/workloads`      | Placeholder              |
+| AI Assistant    | `/ai-assistant`   | Placeholder, coming soon |
+| Incidents       | `/incidents`      | Placeholder, coming soon |
+| Logs and Events | `/logs-events`    | Placeholder              |
+| Knowledge Base  | `/knowledge-base` | Placeholder, coming soon |
+| Settings        | `/settings`       | Placeholder, coming soon |
+
+Unknown paths redirect to Overview. Sidebar links and this redirect keep the URL search parameters,
+so the selected scope is not lost. Use `useLocation().search` in the same way when you add links
+between views.
+
+To add a section, add an entry to `NAVIGATION_ITEMS` and to `SECTIONS` in `App.test.tsx`. `App.tsx`
+currently renders `SectionPlaceholderPage` for every entry, so change its route mapping when you add
+a real page.
+
+## Cluster and namespace scope
+
+`ClusterScopeProvider` shares the selected cluster and namespace with every view. The URL holds the
+selection, so it survives a reload and can be shared as a link:
+
+```text
+/workloads?cluster=local&namespace=payments
+```
+
+- **`cluster`:** a `cluster_id` from `/api/v1/clusters`. If it is absent or unknown, the first
+  cluster is used and the URL is not changed.
+- **`namespace`:** a namespace name. If it is absent, the scope is "All namespaces" and
+  `selectedNamespace` is an empty string.
+
+Read the scope with `useClusterScope`, not directly from the URL:
+
+```tsx
+const { selectedClusterId, selectedNamespace } = useClusterScope();
+```
+
+The hook also returns the available options, setters, loading flags, errors, retry functions and
+`connectionStatus`. It throws an error when used outside the provider. Selector changes replace the
+current browser history entry, so the Back button does not step through earlier selections.
+
+The top bar shows the connection status as text:
+
+| Status         | Meaning                                                                              |
+| -------------- | ------------------------------------------------------------------------------------ |
+| `Connecting`   | The cluster request is pending                                                       |
+| `Connected`    | The selected cluster reports `connected`                                             |
+| `Disconnected` | The request failed, returned no clusters, or the cluster does not report `connected` |
+
+A failed cluster or namespace request shows an error with a **Retry** button above the page content.
+Cluster connection status is refreshed every 30 seconds while the browser tab is visible, keeping
+the last known cluster list if a background refresh fails. The namespace selector fetches pages of
+up to 500 namespaces (capped at 10 pages) and renders an explicit `(not in list)` option when the
+URL specifies a namespace that is not in the loaded list so it remains visible and clearable. See
+[the scope data flow](../architecture/data-flows.md#frontend-cluster-and-namespace-scope) for the
+request sequence.
+
+Current limitations:
+
+- Changing the cluster keeps the selected namespace, even if the new cluster does not have it. The
+  Kubernetes service currently supports one cluster, and namespace requests do not include the
+  cluster ID.
 
 ## Backend access
 
@@ -67,8 +140,8 @@ build of the frontend and the API together at `http://localhost:3000`; see
 `make dev` to pick up source changes.
 
 The Vite server started by `make dev-frontend` has no development proxy configured, so `/api/v1`
-requests to it do not reach the services. Keep all HTTP calls in `src/services/`, use relative
-`/api/v1` URLs and do not call either service's port directly.
+requests to it return 404 instead of reaching the services. Keep all HTTP calls in `src/services/`,
+use relative `/api/v1` URLs and do not call either service's port directly.
 
 ### Kubernetes API client
 
