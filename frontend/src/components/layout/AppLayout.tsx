@@ -60,6 +60,12 @@ export function AppLayout() {
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-md focus:bg-sky-500 focus:px-3 py-2 focus:text-sm focus:font-semibold focus:text-slate-950 focus:outline-2 focus:outline-offset-2 focus:outline-sky-300"
+      >
+        Skip to main content
+      </a>
       <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 bg-slate-900 px-6 py-3">
         <div className="flex items-center gap-3">
           <span className="text-lg font-semibold tracking-tight text-slate-50">KubePilot</span>
@@ -107,6 +113,7 @@ export function AppLayout() {
                 setSelectedNamespace(event.target.value);
               }}
               disabled={isLoadingNamespaces}
+              aria-describedby={isNamespacesTruncated ? 'namespace-truncation-notice' : undefined}
               className={SELECT_CLASS}
             >
               {isLoadingNamespaces ? (
@@ -126,8 +133,8 @@ export function AppLayout() {
               )}
             </select>
             {isNamespacesTruncated ? (
-              <span className="text-xs text-amber-300" title="Showing first pages of namespaces">
-                (truncated)
+              <span id="namespace-truncation-notice" className="text-xs text-amber-300">
+                List truncated
               </span>
             ) : null}
           </div>
@@ -177,7 +184,7 @@ export function AppLayout() {
           </nav>
         </aside>
 
-        <main className="flex-1 space-y-6 p-6">
+        <main id="main-content" tabIndex={-1} className="flex-1 space-y-6 p-6 focus:outline-none">
           {clustersError !== null ? (
             <ErrorState
               title="Failed to load clusters"

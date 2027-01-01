@@ -182,6 +182,26 @@ describe('App', () => {
       expect(screen.getByRole('complementary')).toContainElement(getPrimaryNavigation());
     });
 
+    it('provides a skip-to-main-content link targeting the main landmark', async () => {
+      await renderApp();
+
+      const skipLink = screen.getByRole('link', { name: 'Skip to main content' });
+      expect(skipLink).toHaveAttribute('href', '#main-content');
+      expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content');
+      expect(screen.getByRole('main')).toHaveAttribute('tabindex', '-1');
+    });
+
+    it('updates document.title when navigating between routes', async () => {
+      await renderApp();
+      expect(document.title).toBe('Overview · KubePilot');
+
+      fireEvent.click(getNavigationLink('Workloads'));
+
+      await waitFor(() => {
+        expect(document.title).toBe('Workloads · KubePilot');
+      });
+    });
+
     it('shows the KubePilot brand in the top bar', async () => {
       await renderApp();
 
@@ -405,6 +425,60 @@ describe('App', () => {
       expect(await selector.findByRole('option', { name: 'payments' })).toBeInTheDocument();
       expect(selector.getByRole('option', { name: 'default' })).toBeInTheDocument();
       expect(listNamespaces).toHaveBeenCalledTimes(2);
+      expect(listNamespaces).toHaveBeenNthCalledWith(
+        1,
+        { limit: 500 },
+        expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }),
+      );
+      expect(listNamespaces).toHaveBeenNthCalledWith(
+        2,
+        { limit: 500, cursor: 'page-2' },
+        expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }),
+      );
+    });
+
+    it('shows an accessible truncation notice when namespace pagination reaches the page cap', async () => {
+      let page = 0;
+      vi.mocked(listNamespaces).mockImplementation(() => {
+        page += 1;
+        return Promise.resolve({
+          items: [buildNamespace(`ns-${String(page)}`)],
+          limit: 500,
+          next_cursor: `cursor-${String(page)}`,
+          cluster_id: 'cluster-local',
+        });
+      });
+
+      await renderApp();
+
+      const notice = await within(getBanner()).findByText('List truncated');
+      expect(notice).toHaveAttribute('id', 'namespace-truncation-notice');
+      expect(getNamespaceSelector()).toHaveAttribute(
+        'aria-describedby',
+        'namespace-truncation-notice',
+      );
+      expect(listNamespaces).toHaveBeenCalledTimes(10);
+    });
+
+    it('stops and marks the list truncated when next_cursor repeats', async () => {
+      vi.mocked(listNamespaces)
+        .mockResolvedValueOnce({
+          items: [buildNamespace('default')],
+          limit: 500,
+          next_cursor: 'stuck-cursor',
+          cluster_id: 'cluster-local',
+        })
+        .mockResolvedValueOnce({
+          items: [buildNamespace('payments')],
+          limit: 500,
+          next_cursor: 'stuck-cursor',
+          cluster_id: 'cluster-local',
+        });
+
+      await renderApp();
+
+      expect(await within(getBanner()).findByText('List truncated')).toBeInTheDocument();
+      expect(listNamespaces).toHaveBeenCalledTimes(2);
     });
 
     it('displays an unknown URL namespace so the user can see and clear it', async () => {
@@ -526,6 +600,78 @@ describe('App', () => {
         });
 
         expect(within(getBanner()).getByText('Connected')).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('pauses background polling while the tab is hidden and refreshes when visible', async () => {
+      vi.useFakeTimers();
+      const visibilityGetter = vi.spyOn(document, 'visibilityState', 'get');
+      try {
+        visibilityGetter.mockReturnValue('visible');
+        await renderApp();
+        const callsAfterMount = vi.mocked(listClusters).mock.calls.length;
+
+        visibilityGetter.mockReturnValue('hidden');
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(CLUSTER_POLL_INTERVAL_MS * 2);
+        });
+        expect(vi.mocked(listClusters).mock.calls.length).toBe(callsAfterMount);
+
+        visibilityGetter.mockReturnValue('visible');
+        await act(async () => {
+          document.dispatchEvent(new Event('visibilitychange'));
+          await Promise.resolve();
+        });
+        expect(vi.mocked(listClusters).mock.calls.length).toBe(callsAfterMount + 1);
+      } finally {
+        visibilityGetter.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('prevents overlapping background cluster polls while a poll is still pending', async () => {
+      vi.useFakeTimers();
+      try {
+        await renderApp();
+        const callsAfterMount = vi.mocked(listClusters).mock.calls.length;
+
+        const pendingPoll = createDeferred<ClusterListResponse>();
+        vi.mocked(listClusters).mockReturnValueOnce(pendingPoll.promise);
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(CLUSTER_POLL_INTERVAL_MS * 2);
+        });
+
+        expect(vi.mocked(listClusters).mock.calls.length).toBe(callsAfterMount + 1);
+
+        pendingPoll.resolve(CLUSTERS);
+        await act(() => Promise.resolve());
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('preserves the last known cluster selection when manual Retry also fails', async () => {
+      vi.useFakeTimers();
+      try {
+        await renderApp();
+        expect(getClusterSelector()).toHaveValue('cluster-local');
+
+        vi.mocked(listClusters).mockRejectedValue(UPSTREAM_ERROR);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(CLUSTER_POLL_INTERVAL_MS);
+        });
+
+        expect(within(getBanner()).getByText('Disconnected')).toBeInTheDocument();
+        expect(getClusterSelector()).toHaveValue('cluster-local');
+
+        fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+        await act(() => Promise.resolve());
+
+        expect(within(getBanner()).getByText('Disconnected')).toBeInTheDocument();
+        expect(getClusterSelector()).toHaveValue('cluster-local');
       } finally {
         vi.useRealTimers();
       }

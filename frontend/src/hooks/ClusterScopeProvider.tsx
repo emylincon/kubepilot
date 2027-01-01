@@ -48,8 +48,11 @@ async function fetchAllNamespaces(
     items.push(...response.items);
     pagesFetched += 1;
 
-    if (!response.next_cursor || response.next_cursor === cursor) {
+    if (!response.next_cursor) {
       return { items, isTruncated: false };
+    }
+    if (response.next_cursor === cursor) {
+      return { items, isTruncated: true };
     }
     cursor = response.next_cursor;
   }

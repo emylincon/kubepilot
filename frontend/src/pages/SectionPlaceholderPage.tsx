@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 import { useClusterScope } from '../hooks/useClusterScope';
 
 export interface SectionPlaceholderPageProps {
@@ -15,6 +17,10 @@ export function SectionPlaceholderPage({
   isComingSoon,
 }: SectionPlaceholderPageProps) {
   const { selectedCluster, selectedNamespace } = useClusterScope();
+
+  useEffect(() => {
+    document.title = `${title} · KubePilot`;
+  }, [title]);
 
   return (
     <section className="space-y-4">
