@@ -55,7 +55,7 @@ flowchart TB
     llm["LLM Provider (OpenAI / Ollama)<br/>(redacted outbound; untrusted output)"]
   end
 
-  ui -->|"HTTP (static SPA, scope and<br/>overview reads today)"| proxy
+  ui -->|"HTTP (static SPA; scope, overview,<br/>and clusters view reads today)"| proxy
   ui -.->|"Other API calls and SSE"| proxy
   proxy -->|"REST (health, readiness, cluster metadata,<br/>namespaces, nodes, pods, container logs, deployments,<br/>services, workload health, events today)"| k8s
   proxy -->|"REST (health and readiness today)"| ai

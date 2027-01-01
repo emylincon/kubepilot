@@ -1,8 +1,8 @@
 # Data Flows
 
 This document describes the implemented cluster metadata, readiness, informer cache, resource
-discovery, frontend scope selection, overview dashboard, container log, workload health, and event
-flows, then KubePilot's planned core data flows.
+discovery, frontend scope selection, overview dashboard, clusters view, container log, workload
+health, and event flows, then KubePilot's planned core data flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
@@ -149,8 +149,8 @@ sequenceDiagram
 ```
 
 Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend calls
-`/api/v1/namespaces` for its namespace selector and `/api/v1/nodes` for its
-[overview dashboard](#frontend-overview-dashboard). See
+`/api/v1/namespaces` for its namespace selector and [clusters view](#frontend-clusters-view), and
+`/api/v1/nodes` for its [overview dashboard](#frontend-overview-dashboard) and clusters view. See
 [Namespaces and nodes](../development/kubernetes-service.md#namespaces-and-nodes) for the health
 rules and behaviour during an outage.
 
@@ -194,7 +194,7 @@ sequenceDiagram
     Note over UI: Updates Connected / Disconnected status, keeping last known clusters on failure
   end
 
-  User->>UI: Change a selector
+  User->>UI: Change a selector, or pick a cluster or namespace in the clusters view
   UI->>URL: Replace cluster or namespace, keeping the other parameters
   URL-->>UI: Updated scope for every view
 ```
@@ -247,6 +247,63 @@ sequenceDiagram
 Changing the namespace cancels and repeats only the workload and event requests. These three groups
 are not polled. See [Overview dashboard](../development/frontend.md#overview-dashboard) for the
 section states and limitations.
+
+### Frontend clusters view
+
+`ClustersPage`, at `/clusters`, takes its cluster and namespace lists from `ClusterScopeProvider`
+and sends no requests of its own for them. It requests only nodes, one page at a time, through
+`useNodesPage`.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User as Engineer
+  participant UI as ClustersPage (React)
+  participant Scope as ClusterScopeProvider
+  participant Proxy as Nginx proxy
+  participant Go as Kubernetes Service (Go)
+
+  User->>UI: Open /clusters
+  UI->>Scope: Read clusters, connection status, namespaces and selection
+  Note over UI,Go: No node request is sent until a cluster is selected
+
+  UI->>Proxy: GET /api/v1/nodes?limit=20
+  Proxy->>Go: Forward request
+  Go-->>UI: 200 items, next_cursor, or ErrorResponse (via Proxy)
+
+  opt Next or Previous
+    User->>UI: Change page
+    Note over UI: Next adds next_cursor to the visited cursors, Previous removes the last one
+    UI->>Proxy: GET /api/v1/nodes?limit=20[&cursor=...]
+    Proxy->>Go: Forward request
+    Go-->>UI: 200 page, or ErrorResponse (via Proxy)
+  end
+
+  opt Node request fails
+    Note over UI: Only the Nodes section shows the error, and Retry repeats the same page
+  end
+
+  opt Switch cluster
+    User->>UI: Switch to another cluster
+    UI->>Scope: setSelectedClusterId(cluster_id)
+    Scope-->>UI: Updated scope
+    Note over UI: Cancels any pending node request and returns to page 1
+    UI->>Proxy: GET /api/v1/nodes?limit=20
+    Proxy->>Go: Forward request
+    Go-->>UI: 200 first page, or ErrorResponse (via Proxy)
+  end
+
+  opt Select or clear a namespace
+    User->>UI: Select a namespace, or All namespaces
+    UI->>Scope: setSelectedNamespace(name or empty)
+    Scope-->>UI: Updated scope (nodes are not requested again)
+  end
+```
+
+Cursors are opaque and are never reused for another cluster
+([ADR 0005](../decisions/0005-resource-pagination-and-filtering.md)). Node requests carry no cluster
+identifier because the Kubernetes service supports one cluster, and they are not polled. See
+[Clusters view](../development/frontend.md#clusters-view) for the section states and limitations.
 
 ### Pod discovery and details
 
@@ -488,9 +545,9 @@ normalisation rules.
 This section covers the frontend's use of the resource endpoints, and the Prometheus and Loki
 queries. The namespace, node, pod, container log, deployment, service, workload health, and event
 endpoints in [section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already
-implemented. The frontend calls only the cluster and namespace lists, for its
-[scope selectors](#frontend-cluster-and-namespace-scope), and the node, workload health, and event
-endpoints, for its [overview dashboard](#frontend-overview-dashboard).
+implemented. The frontend calls only the cluster, namespace, node, workload health, and event
+endpoints, for its [scope selectors](#frontend-cluster-and-namespace-scope),
+[overview dashboard](#frontend-overview-dashboard), and [clusters view](#frontend-clusters-view).
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
