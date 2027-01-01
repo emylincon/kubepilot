@@ -1,22 +1,41 @@
-import { useState } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
-import { AppLayout, type NavigationSection } from './components/layout/AppLayout';
+import { AppLayout } from './components/layout/AppLayout';
+import { NAVIGATION_ITEMS } from './components/layout/navigation';
+import { ClusterScopeProvider } from './hooks/ClusterScopeProvider';
+import { SectionPlaceholderPage } from './pages/SectionPlaceholderPage';
+
+function FallbackRedirect() {
+  const location = useLocation();
+  return <Navigate to={{ pathname: '/', search: location.search }} replace />;
+}
 
 /**
- * Root KubePilot frontend application rendering the dark-first operations shell.
+ * Root KubePilot frontend application rendering the dark-first operations shell
+ * with client-side routing and shared cluster/namespace scope.
  */
 export function App() {
-  const [activeSection, setActiveSection] = useState<NavigationSection>('Overview');
-
   return (
-    <AppLayout activeSection={activeSection} onSelectSection={setActiveSection}>
-      <section className="space-y-4">
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-50">{activeSection}</h1>
-        <p className="max-w-2xl text-sm text-slate-400">
-          {activeSection} view is not connected to a backend yet. Cluster telemetry, workloads, and
-          AI-assisted investigations will appear here in upcoming phases.
-        </p>
-      </section>
-    </AppLayout>
+    <ClusterScopeProvider>
+      <Routes>
+        <Route element={<AppLayout />}>
+          {NAVIGATION_ITEMS.map((item) => (
+            <Route
+              key={item.path}
+              index={item.path === '/'}
+              path={item.path === '/' ? undefined : item.path}
+              element={
+                <SectionPlaceholderPage
+                  title={item.label}
+                  description={item.description}
+                  isComingSoon={item.isComingSoon}
+                />
+              }
+            />
+          ))}
+          <Route path="*" element={<FallbackRedirect />} />
+        </Route>
+      </Routes>
+    </ClusterScopeProvider>
   );
 }

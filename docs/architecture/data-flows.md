@@ -1,8 +1,8 @@
 # Data Flows
 
 This document describes the implemented cluster metadata, readiness, informer cache, resource
-discovery, container log, workload health, and event flows, then KubePilot's planned core data
-flows.
+discovery, frontend scope selection, container log, workload health, and event flows, then
+KubePilot's planned core data flows.
 
 > **Current status (Phase 1 in progress):** Only the flows in section 1, health requests, and static
 > SPA delivery (`/`) are implemented. The sequence diagrams in sections 2 to 4 represent **planned**
@@ -16,7 +16,8 @@ flows.
 The Go Kubernetes service calls the Kubernetes API `/version` endpoint for each cluster metadata
 request, and for each readiness request once it is serving and its informer caches have synced.
 Results are not cached. Each call is bounded by `KUBERNETES_REQUEST_TIMEOUT_SECONDS`. The frontend
-does not call these endpoints yet.
+calls only `/api/v1/clusters`, as described in
+[Frontend cluster and namespace scope](#frontend-cluster-and-namespace-scope).
 
 ```mermaid
 sequenceDiagram
@@ -147,9 +148,61 @@ sequenceDiagram
   end
 ```
 
-Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend does not call them
-yet. See [Namespaces and nodes](../development/kubernetes-service.md#namespaces-and-nodes) for the
-health rules and behaviour during an outage.
+Through the reverse proxy, both paths use the `/api/v1/` fallback. The frontend calls
+`/api/v1/namespaces` for its namespace selector, but does not call `/api/v1/nodes` yet. See
+[Namespaces and nodes](../development/kubernetes-service.md#namespaces-and-nodes) for the health
+rules and behaviour during an outage.
+
+### Frontend cluster and namespace scope
+
+`ClusterScopeProvider` wraps every route. It loads the selector options and derives the selected
+scope from the `cluster` and `namespace` URL search parameters, so all views share one selection.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor User as Engineer
+  participant UI as ClusterScopeProvider (React)
+  participant URL as URL search parameters
+  participant Proxy as Nginx proxy
+  participant Go as Kubernetes Service (Go)
+
+  User->>UI: Open any route
+  UI->>URL: Read cluster and namespace
+  Note over UI: Status is Connecting
+  UI->>Proxy: GET /api/v1/clusters
+  Proxy->>Go: Forward request
+  alt Success
+    Go-->>UI: 200 clusters (via Proxy)
+    UI->>UI: Select the URL cluster, or the first if absent or unknown
+    Note over UI: Connected if the selected cluster reports "connected", otherwise Disconnected
+    loop Up to 10 pages (limit=500, following next_cursor)
+      UI->>Proxy: GET /api/v1/namespaces?limit=500[&cursor=...]
+      Proxy->>Go: Forward request
+      Go-->>UI: 200 page, or ErrorResponse (via Proxy)
+    end
+  else Failure
+    Go-->>UI: ErrorResponse (via Proxy)
+    Note over UI: Disconnected, with an error and Retry
+  end
+
+  loop Every 30s while tab is visible (no overlap)
+    UI->>Proxy: GET /api/v1/clusters
+    Proxy->>Go: Forward request
+    Go-->>UI: 200 clusters or ErrorResponse (via Proxy)
+    Note over UI: Updates Connected / Disconnected status, keeping last known clusters on failure
+  end
+
+  User->>UI: Change a selector
+  UI->>URL: Replace cluster or namespace, keeping the other parameters
+  URL-->>UI: Updated scope for every view
+```
+
+The frontend polls `/api/v1/clusters` every 30 seconds while the browser tab is visible (pausing
+when hidden and avoiding overlapping requests) to keep the connection status live. The namespace
+request carries no cluster identifier because the Kubernetes service supports one cluster. See
+[Cluster and namespace scope](../development/frontend.md#cluster-and-namespace-scope) for the hook
+and its limitations.
 
 ### Pod discovery and details
 
@@ -389,7 +442,8 @@ normalisation rules.
 This section covers the frontend's use of the resource endpoints, and the Prometheus and Loki
 queries. The namespace, node, pod, container log, deployment, service, workload health, and event
 endpoints in [section 1](#1-cluster-metadata-readiness-caches-and-discovery-implemented) are already
-implemented, but the frontend does not call them yet.
+implemented. The frontend calls only the cluster and namespace lists, for its
+[scope selectors](#frontend-cluster-and-namespace-scope).
 
 The frontend queries Kubernetes resources, container logs, events, and observability metrics
 exclusively through the reverse proxy and the Go Kubernetes service.
